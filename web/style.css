@@ -119,8 +119,8 @@ html[data-zen="1"] .sidebar, html[data-zen="1"] .doc-list-pane { display: none !
 .sb-cnt { margin-left: auto; font-size: 0.82em; color: var(--muted); }
 .sb-item.is-active .sb-cnt { color: var(--accent); }
 
-.sb-section { margin-bottom: 0.85em; }
-.sb-tags-sec { flex: 1; min-height: 150px; display: flex; flex-direction: column; overflow: hidden; }
+.sb-section { margin-bottom: 0.85em; flex-shrink: 0; }
+.sb-tags-sec { flex: 1 0 auto; display: flex; flex-direction: column; padding-bottom: 0.4em; }
 .sb-sec-head {
   display: flex; align-items: center; justify-content: space-between;
   font-size: 0.82em; font-weight: 600; color: var(--muted);
@@ -134,7 +134,6 @@ html[data-zen="1"] .sidebar, html[data-zen="1"] .doc-list-pane { display: none !
 .sb-add-btn:hover { background: var(--card); color: var(--accent); }
 
 .sb-list, .sb-tag-list { display: flex; flex-direction: column; gap: 2px; }
-.sb-tag-list { flex: 1; overflow-y: auto; padding-right: 2px; }
 .sb-folder-row { display: flex; align-items: center; border-radius: 8px; }
 .sb-folder-row:hover { background: color-mix(in srgb, var(--fg) 6%, transparent); }
 .sb-folder-row.is-active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
@@ -159,8 +158,10 @@ html[data-zen="1"] .sidebar, html[data-zen="1"] .doc-list-pane { display: none !
 .sb-tag-sub { padding-left: 1.45em; font-size: 0.86em; }
 
 .sb-footer {
-  border-top: 1px solid var(--line); padding-top: 0.6em; margin-top: auto;
-  display: flex; flex-wrap: wrap; gap: 0.25em; justify-content: space-between;
+  position: sticky; bottom: -0.8em; z-index: 5;
+  background: var(--bg-sub); border-top: 1px solid var(--line);
+  margin: auto -0.85em -0.8em; padding: 0.55em 0.75em 0.65em;
+  display: flex; flex-wrap: wrap; gap: 0.2em 0.3em; justify-content: space-between;
 }
 .sb-foot-btn {
   font-size: 0.82em; color: var(--muted); padding: 0.32em 0.45em;
@@ -373,7 +374,8 @@ mark.jj-search-hit { background: #ffcf4b99; outline: 1px solid #d89b1c66; border
 .jje-sep { width: 1px; height: 16px; background: var(--line); margin: 0 3px; }
 
 .jje-rich { position: relative; min-height: 280px; outline: none; padding: 0.2em 0; }
-.jje-wrap.is-compact .jje-rich { min-height: 76px; max-height: 320px; overflow-y: auto; }
+.jje-wrap.is-compact .jje-rich { min-height: 3.9em; max-height: 320px; overflow-y: auto; }
+.jje-wrap.is-compact .jje-rich.is-empty { overflow-y: hidden; }
 .jje-rich.is-empty::before {
   content: attr(data-placeholder); color: var(--muted); pointer-events: none;
   position: absolute; top: 0.2em; left: 0; right: 0;
