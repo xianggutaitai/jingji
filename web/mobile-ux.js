@@ -177,8 +177,41 @@ window.JingJiToast = (() => {
     scrollEl.addEventListener('touchcancel', finishPull, { passive: true });
   }
 
+  // 3. Flomo 式手机左边缘右滑拉出侧边栏 + 侧栏内左滑收起手势
+  function initMobileSidebarSwipe() {
+    let sx = 0, sy = 0, mode = '';
+    document.addEventListener('touchstart', e => {
+      if (window.innerWidth > 860 || e.touches.length !== 1) { mode = ''; return; }
+      const t = e.touches[0];
+      const isOpen = document.documentElement.getAttribute('data-mobile-drawer') === '1';
+      if (!isOpen && t.clientX <= 28 && !e.target.closest('.lightbox, .modal-backdrop')) {
+        sx = t.clientX; sy = t.clientY; mode = 'open';
+      } else if (isOpen) {
+        sx = t.clientX; sy = t.clientY; mode = 'close';
+      } else {
+        mode = '';
+      }
+    }, { passive: true });
+
+    document.addEventListener('touchend', e => {
+      if (!mode) return;
+      const curMode = mode;
+      mode = '';
+      const t = e.changedTouches?.[0];
+      if (!t) return;
+      const dx = t.clientX - sx;
+      const dy = Math.abs(t.clientY - sy);
+      if (curMode === 'open' && dx > 52 && dy < 60) {
+        window.JingJiApp?.setMobileDrawer?.(true);
+      } else if (curMode === 'close' && dx < -52 && dy < 65) {
+        window.JingJiApp?.setMobileDrawer?.(false);
+      }
+    }, { passive: true });
+  }
+
   document.addEventListener('DOMContentLoaded', () => {
     initMobileKeyboardGuard();
     attachPullToRefresh(document.getElementById('streamWorkspace'));
+    initMobileSidebarSwipe();
   });
 })();

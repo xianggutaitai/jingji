@@ -6,7 +6,7 @@
  */
 'use strict';
 
-const SHELL_CACHE = 'wunian-shell-b3f5b7e6a8';
+const SHELL_CACHE = 'wunian-shell-f2dfb095af';
 const DB_NAME = 'jingji-cloud-v1';
 const DB_VERSION = 1;
 

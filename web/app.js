@@ -789,10 +789,20 @@ window.JingJiApp = (() => {
     }
   }
 
+  function setMobileDrawer(open) {
+    document.documentElement.setAttribute('data-mobile-drawer', open ? '1' : '0');
+    const bd = $('sidebarBackdrop');
+    if (bd) bd.hidden = !open;
+  }
+
   function toggleSidebarCollapse() {
+    if (window.innerWidth <= 860) {
+      const isOpen = document.documentElement.getAttribute('data-mobile-drawer') === '1';
+      setMobileDrawer(!isOpen);
+      return;
+    }
     state.sbCollapsed = !state.sbCollapsed;
     document.documentElement.setAttribute('data-sb-collapsed', state.sbCollapsed ? '1' : '0');
-    if ($('btnToggleSidebar')) $('btnToggleSidebar').textContent = state.sbCollapsed ? '»' : '«';
     requestAnimationFrame(() => syncAllVisibleCardCollapse());
   }
 
@@ -1040,17 +1050,9 @@ window.JingJiApp = (() => {
   }
 
   function closeMobileBrowseIfOpen() {
-    if (document.documentElement.getAttribute('data-mobile-tab') === 'browse') {
-      document.documentElement.setAttribute('data-mobile-tab', state.nav === 'review' ? 'review' : 'all');
-      syncMobileTabHighlight();
+    if (document.documentElement.getAttribute('data-mobile-drawer') === '1') {
+      setMobileDrawer(false);
     }
-  }
-
-  function syncMobileTabHighlight() {
-    const cur = document.documentElement.getAttribute('data-mobile-tab') || 'all';
-    document.querySelectorAll('#mobileTabbar .mtab[data-mtab]').forEach(b => {
-      b.classList.toggle('is-active', b.dataset.mtab === cur);
-    });
   }
 
   function matchesNoteFilter(n, qLower) {
@@ -1664,8 +1666,9 @@ window.JingJiApp = (() => {
     });
 
     $('btnToggleNight').onclick = () => toggleDayNight();
-    $('btnMobileNightTop').onclick = () => toggleDayNight();
     if ($('btnToggleSidebar')) $('btnToggleSidebar').onclick = () => toggleSidebarCollapse();
+    if ($('btnCollapseSidebarIn')) $('btnCollapseSidebarIn').onclick = () => toggleSidebarCollapse();
+    if ($('sidebarBackdrop')) $('sidebarBackdrop').onclick = () => setMobileDrawer(false);
 
     $('btnClearFilter').onclick = () => {
       state.filterTag = '';
@@ -1716,10 +1719,10 @@ window.JingJiApp = (() => {
       }
     };
 
-    $('btnOpenCloud').onclick = () => window.JingJiCloud.openModal();
+    $('btnOpenCloud').onclick = () => { closeMobileBrowseIfOpen(); window.JingJiCloud.openModal(); };
     $('btnBannerPair').onclick = () => window.JingJiCloud.openModal();
-    $('btnOpenTheme').onclick = () => { $('themeModal').hidden = false; };
-    $('btnMobileThemeTop').onclick = () => { $('themeModal').hidden = false; };
+    $('btnOpenTheme').onclick = () => { closeMobileBrowseIfOpen(); $('themeModal').hidden = false; };
+    if ($('btnMobileThemeTop')) $('btnMobileThemeTop').onclick = () => { $('themeModal').hidden = false; };
     if ($('btnTopFontPanel')) $('btnTopFontPanel').onclick = () => { $('themeModal').hidden = false; };
 
     document.querySelectorAll('[data-fs-delta]').forEach(btn => {
@@ -1729,17 +1732,6 @@ window.JingJiApp = (() => {
       btn.onclick = () => savePrefs({ fs: Number(btn.dataset.fs), uiFs: Number(btn.dataset.uifs) });
     });
     $('btnRetryConn').onclick = () => reloadDataSilently();
-
-    document.querySelectorAll('#mobileTabbar .mtab[data-mtab]').forEach(btn => {
-      btn.onclick = () => {
-        const tab = btn.dataset.mtab;
-        if (tab === 'cloud') { window.JingJiCloud.openModal(); return; }
-        document.documentElement.setAttribute('data-mobile-tab', tab);
-        if (tab === 'all') { state.filterTag = ''; switchNav('all'); }
-        else if (tab === 'review') { state.filterTag = ''; switchNav('review'); }
-        syncMobileTabHighlight();
-      };
-    });
 
     document.querySelectorAll('#themeSwatches .swatch').forEach(sw => {
       sw.onclick = () => savePrefs({ theme: sw.dataset.t });
@@ -1825,6 +1817,7 @@ window.JingJiApp = (() => {
       } else if (e.key === 'Escape') {
         if (confirmCallback) { confirmCallback(false); return; }
         closeAllMoreMenus();
+        setMobileDrawer(false);
         $('imgLightbox').hidden = true;
         $('cloudModal').hidden = true;
         $('themeModal').hidden = true;
@@ -1866,6 +1859,7 @@ window.JingJiApp = (() => {
     openLightbox,
     jumpToNote: jumpToNoteInStream,
     getNoteLinkLabel,
+    setMobileDrawer,
     canOcr: () => state.isLocal,
   };
 })();
