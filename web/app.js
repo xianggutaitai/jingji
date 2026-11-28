@@ -123,13 +123,28 @@ window.JingJiApp = (() => {
 
   function getEditorSuggestions() {
     const tagCounts = new Map();
+    const rootCounts = new Map();
     const noteTitles = [];
     for (const n of state.notes) {
       if (n.trashed) continue;
-      for (const t of (n.tags || [])) tagCounts.set(t, (tagCounts.get(t) || 0) + 1);
+      for (const raw of (n.tags || [])) {
+        const t = String(raw || '').trim();
+        if (!t) continue;
+        tagCounts.set(t, (tagCounts.get(t) || 0) + 1);
+        const slashIdx = t.indexOf('/');
+        if (slashIdx > 0) {
+          const root = t.slice(0, slashIdx);
+          rootCounts.set(root, (rootCounts.get(root) || 0) + 1);
+        }
+      }
       if (n.kind === 'doc' && n.title) noteTitles.push(n.title);
     }
-    const sortedTags = [...tagCounts.entries()].sort((a, b) => b[1] - a[1]).map(x => x[0]);
+    for (const [root, rcnt] of rootCounts.entries()) {
+      if (rcnt > (tagCounts.get(root) || 0)) tagCounts.set(root, rcnt);
+    }
+    const sortedTags = [...tagCounts.entries()]
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'zh-CN'))
+      .map(([name, count]) => ({ name, count }));
     return { tags: sortedTags, notes: noteTitles };
   }
 

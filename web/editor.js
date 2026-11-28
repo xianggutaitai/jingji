@@ -677,11 +677,22 @@ window.JingJiEditor = class JingJiEditor {
     });
 
     this.richEl.addEventListener('keydown', e => this._onRichKeyDown(e));
+    this.richEl.addEventListener('keyup', e => {
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Home' || e.key === 'End') {
+        this._handleLiveInput();
+      }
+    });
     this.srcEl.addEventListener('keydown', e => this._onSourceKeyDown(e));
     this.srcEl.addEventListener('input', () => {
       this._markdownCache = this.srcEl.value;
       this._refreshEmptyState();
+      this._handleSourceInput();
       if (!this._suppressChange) this.onChange(this._markdownCache);
+    });
+    document.addEventListener('mousedown', e => {
+      if (!this.suggestEl.hidden && !this.wrap.contains(e.target)) {
+        this.suggestEl.hidden = true;
+      }
     });
 
     const onPaste = async e => {
@@ -739,22 +750,45 @@ window.JingJiEditor = class JingJiEditor {
     });
   }
 
+  _moveActiveSug(delta) {
+    const items = [...this.suggestEl.querySelectorAll('.jje-sug-item')];
+    if (!items.length) return;
+    this._activeSugIdx = (this._activeSugIdx + delta + items.length) % items.length;
+    items.forEach((el, idx) => el.classList.toggle('is-active', idx === this._activeSugIdx));
+    items[this._activeSugIdx]?.scrollIntoView({ block: 'nearest' });
+  }
+
+  _positionSuggest(anchorRect) {
+    const wrapRect = this.wrap.getBoundingClientRect();
+    let top = 68;
+    let left = 0;
+    if (anchorRect && (anchorRect.width || anchorRect.height || anchorRect.top)) {
+      top = Math.max(36, (anchorRect.bottom - wrapRect.top) + 6);
+      left = Math.max(0, Math.min(anchorRect.left - wrapRect.left, Math.max(0, wrapRect.width - 245)));
+    } else {
+      const edEl = this.mode === 'source' ? this.srcEl : this.richEl;
+      const edRect = edEl.getBoundingClientRect();
+      top = Math.max(36, (edRect.top - wrapRect.top) + 30);
+      left = 0;
+    }
+    this.suggestEl.style.top = `${Math.round(top)}px`;
+    this.suggestEl.style.left = `${Math.round(left)}px`;
+  }
+
   _onRichKeyDown(e) {
     if (this.isComposing) return;
 
     if (!this.suggestEl.hidden) {
       const items = [...this.suggestEl.querySelectorAll('.jje-sug-item')];
       if (e.key === 'Escape') { this.suggestEl.hidden = true; e.preventDefault(); return; }
-      if (e.key === 'ArrowDown' || e.key === 'ArrowRight') {
+      if (e.key === 'ArrowDown') {
         e.preventDefault();
-        this._activeSugIdx = (this._activeSugIdx + 1) % items.length;
-        items.forEach((el, idx) => el.classList.toggle('is-active', idx === this._activeSugIdx));
+        this._moveActiveSug(1);
         return;
       }
-      if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') {
+      if (e.key === 'ArrowUp') {
         e.preventDefault();
-        this._activeSugIdx = (this._activeSugIdx - 1 + items.length) % items.length;
-        items.forEach((el, idx) => el.classList.toggle('is-active', idx === this._activeSugIdx));
+        this._moveActiveSug(-1);
         return;
       }
       if (e.key === 'Enter' || e.key === 'Tab') {
@@ -839,6 +873,16 @@ window.JingJiEditor = class JingJiEditor {
   }
 
   _onSourceKeyDown(e) {
+    if (!this.suggestEl.hidden) {
+      const items = [...this.suggestEl.querySelectorAll('.jje-sug-item')];
+      if (e.key === 'Escape') { this.suggestEl.hidden = true; e.preventDefault(); return; }
+      if (e.key === 'ArrowDown') { e.preventDefault(); this._moveActiveSug(1); return; }
+      if (e.key === 'ArrowUp') { e.preventDefault(); this._moveActiveSug(-1); return; }
+      if (e.key === 'Enter' || e.key === 'Tab') {
+        const active = items[this._activeSugIdx] || items[0];
+        if (active) { e.preventDefault(); active.click(); return; }
+      }
+    }
     if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && this.onSubmit) {
       e.preventDefault();
       this.onSubmit(this.getMarkdown());
@@ -848,6 +892,29 @@ window.JingJiEditor = class JingJiEditor {
       e.preventDefault();
       this.toggleSourceMode();
     }
+  }
+
+  _handleSourceInput() {
+    if (this.mode !== 'source') return;
+    const ta = this.srcEl;
+    const pos = ta.selectionStart ?? 0;
+    if (pos !== (ta.selectionEnd ?? 0)) { this.suggestEl.hidden = true; return; }
+    const before = ta.value.slice(0, pos);
+    const lineStart = before.lastIndexOf('\n') + 1;
+    const lineBefore = before.slice(lineStart);
+    const tagMatch = lineBefore.match(/(?:^|[\s，。；：！？、（）()])#([^\s#\[\]]{0,32})$/);
+    if (tagMatch) {
+      const repStart = pos - tagMatch[1].length - 1;
+      this._showSuggestions('tag', tagMatch[1], null, repStart, pos, true);
+      return;
+    }
+    const wikiMatch = lineBefore.match(/\[\[([^\[\]]{0,30})$/);
+    if (wikiMatch) {
+      const repStart = pos - wikiMatch[1].length - 2;
+      this._showSuggestions('wiki', wikiMatch[1], null, repStart, pos, true);
+      return;
+    }
+    this.suggestEl.hidden = true;
   }
 
   _currentBlock() {
@@ -923,16 +990,26 @@ window.JingJiEditor = class JingJiEditor {
       }
     }
 
-    if (sel.anchorNode.nodeType === Node.TEXT_NODE) {
-      const before = sel.anchorNode.nodeValue.slice(0, sel.anchorOffset);
-      const tagMatch = before.match(/(?:^|[\s，。；：！？、（）()])#([^\s#\[\]]{0,24})$/);
+    let tNode = sel.anchorNode;
+    let tOff = sel.anchorOffset;
+    if (tNode.nodeType === Node.ELEMENT_NODE && tOff > 0) {
+      const prev = tNode.childNodes[tOff - 1];
+      if (prev && prev.nodeType === Node.TEXT_NODE) {
+        tNode = prev;
+        tOff = prev.nodeValue.length;
+      }
+    }
+
+    if (tNode.nodeType === Node.TEXT_NODE) {
+      const before = tNode.nodeValue.slice(0, tOff);
+      const tagMatch = before.match(/(?:^|[\s，。；：！？、（）()])#([^\s#\[\]]{0,32})$/);
       if (tagMatch) {
-        this._showSuggestions('tag', tagMatch[1], sel.anchorNode, sel.anchorOffset - tagMatch[1].length - 1, sel.anchorOffset);
+        this._showSuggestions('tag', tagMatch[1], tNode, tOff - tagMatch[1].length - 1, tOff);
         return;
       }
       const wikiMatch = before.match(/\[\[([^\[\]]{0,30})$/);
       if (wikiMatch) {
-        this._showSuggestions('wiki', wikiMatch[1], sel.anchorNode, sel.anchorOffset - wikiMatch[1].length - 2, sel.anchorOffset);
+        this._showSuggestions('wiki', wikiMatch[1], tNode, tOff - wikiMatch[1].length - 2, tOff);
         return;
       }
     }
@@ -966,16 +1043,21 @@ window.JingJiEditor = class JingJiEditor {
 
     if (!commands.length) { this.suggestEl.hidden = true; return; }
     this._activeSugIdx = 0;
-    this.suggestEl.innerHTML = '';
+    this.suggestEl.innerHTML = `<div class="jje-sug-head">快捷指令 · ↑↓ 选择 · Enter 确认</div>`;
     commands.forEach((cmd, idx) => {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'jje-sug-item' + (idx === 0 ? ' is-active' : '');
-      btn.textContent = cmd.label;
+      const sp = document.createElement('span');
+      sp.className = 'jje-sug-lbl';
+      sp.textContent = cmd.label;
+      btn.appendChild(sp);
       btn.addEventListener('mousedown', e => e.preventDefault());
       btn.addEventListener('click', () => { this.suggestEl.hidden = true; cmd.run(); });
       this.suggestEl.appendChild(btn);
     });
+    this._positionSuggest(blockEl.getBoundingClientRect());
+    this.suggestEl.scrollTop = 0;
     this.suggestEl.hidden = false;
   }
 
@@ -1033,22 +1115,70 @@ window.JingJiEditor = class JingJiEditor {
     this._placeCaretStart(wrap.querySelector('tbody td'));
   }
 
-  _showSuggestions(kind, query, textNode, replaceStart, replaceEnd) {
+  _showSuggestions(kind, query, textNode, replaceStart, replaceEnd, isSource = false) {
     const { tags = [], notes = [] } = this.getSuggestions() || {};
     const q = query.toLowerCase();
-    const list = kind === 'tag'
-      ? tags.filter(t => t.toLowerCase().includes(q)).slice(0, 8).map(t => ({ label: '#' + t, value: '#' + t + ' ' }))
-      : notes.filter(n => n.toLowerCase().includes(q)).slice(0, 8).map(n => ({ label: '📄 ' + n, value: `[[${n}]] ` }));
+    let list = [];
+
+    if (kind === 'tag') {
+      const normTags = tags.map(t => typeof t === 'string' ? { name: t, count: 0 } : t);
+      const starts = [];
+      const contains = [];
+      for (const item of normTags) {
+        const low = item.name.toLowerCase();
+        if (!q || low.startsWith(q)) starts.push(item);
+        else if (low.includes(q)) contains.push(item);
+      }
+      list = [...starts, ...contains].slice(0, 30).map(it => ({
+        label: '#' + it.name,
+        count: it.count || 0,
+        value: '#' + it.name + ' ',
+      }));
+    } else {
+      const starts = [];
+      const contains = [];
+      for (const n of notes) {
+        const low = n.toLowerCase();
+        if (!q || low.startsWith(q)) starts.push(n);
+        else if (low.includes(q)) contains.push(n);
+      }
+      list = [...starts, ...contains].slice(0, 20).map(n => ({
+        label: '📄 ' + n,
+        count: 0,
+        value: `[[${n}]] `,
+      }));
+    }
+
     if (!list.length) { this.suggestEl.hidden = true; return; }
     this._activeSugIdx = 0;
-    this.suggestEl.innerHTML = '';
+    const headTitle = kind === 'tag' ? '选择标签 · ↑↓ 切换 · Enter 确认' : '引用文稿 · ↑↓ 切换 · Enter 确认';
+    this.suggestEl.innerHTML = `<div class="jje-sug-head">${headTitle}</div>`;
+
     list.forEach((it, idx) => {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'jje-sug-item' + (idx === 0 ? ' is-active' : '');
-      btn.textContent = it.label;
+      const lblSpan = document.createElement('span');
+      lblSpan.className = 'jje-sug-lbl';
+      lblSpan.textContent = it.label;
+      btn.appendChild(lblSpan);
+      if (it.count > 0) {
+        const cntSpan = document.createElement('span');
+        cntSpan.className = 'jje-sug-cnt';
+        cntSpan.textContent = String(it.count);
+        btn.appendChild(cntSpan);
+      }
       btn.addEventListener('mousedown', e => e.preventDefault());
       btn.addEventListener('click', () => {
+        if (isSource) {
+          const ta = this.srcEl;
+          ta.focus();
+          ta.setRangeText(it.value, replaceStart, replaceEnd, 'end');
+          this._markdownCache = ta.value;
+          this.suggestEl.hidden = true;
+          this.onChange(this._markdownCache);
+          return;
+        }
         const val = textNode.nodeValue || '';
         textNode.nodeValue = val.slice(0, replaceStart) + it.value + val.slice(replaceEnd);
         const pos = replaceStart + it.value.length;
@@ -1063,6 +1193,18 @@ window.JingJiEditor = class JingJiEditor {
       });
       this.suggestEl.appendChild(btn);
     });
+
+    let anchorRect = null;
+    if (!isSource && textNode) {
+      try {
+        const r = document.createRange();
+        r.setStart(textNode, Math.max(0, Math.min(replaceStart, textNode.nodeValue.length)));
+        r.setEnd(textNode, Math.max(0, Math.min(replaceEnd, textNode.nodeValue.length)));
+        anchorRect = r.getBoundingClientRect();
+      } catch { }
+    }
+    this._positionSuggest(anchorRect);
+    this.suggestEl.scrollTop = 0;
     this.suggestEl.hidden = false;
   }
 
