@@ -420,10 +420,20 @@
     </div>
   </div>
 
-  <!-- ══════════════ 图片灯箱放大层 ══════════════ -->
+  <!-- ══════════════ 原图画廊灯箱层（支持多图切换与 1:1 原尺寸缩放） ══════════════ -->
   <div id="imgLightbox" class="lightbox" hidden>
-    <img id="imgLightboxTarget" src="" alt=""/>
-    <button type="button" class="lightbox-close" id="btnCloseLightbox">✕</button>
+    <div class="lightbox-topbar">
+      <span id="lightboxCounter" class="lightbox-counter"></span>
+      <div style="display:flex;gap:8px;align-items:center">
+        <button type="button" class="lightbox-tool-btn" id="btnLightboxZoom" title="切换适应窗口 / 1:1 原尺寸完整查看">🔍 1:1 原尺寸</button>
+        <button type="button" class="lightbox-close" id="btnCloseLightbox" title="关闭 (Esc)">✕</button>
+      </div>
+    </div>
+    <button type="button" class="lightbox-nav is-prev" id="btnLightboxPrev" title="上一张 (←)" hidden>‹</button>
+    <div class="lightbox-stage" id="lightboxStage">
+      <img id="imgLightboxTarget" src="" alt="原图查看"/>
+    </div>
+    <button type="button" class="lightbox-nav is-next" id="btnLightboxNext" title="下一张 (→)" hidden>›</button>
   </div>
 
   <script src="./web/qr.js"></script>

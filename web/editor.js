@@ -453,6 +453,48 @@ window.JingJiMarkdown = (() => {
     return mdToHtml(md, { forEditor: false, interactiveTags: true, autoLinkUrls: true, highlightQuery });
   }
 
+  function splitMediaAndRenderCard(md, highlightQuery = '') {
+    const raw = String(md || '').replace(/\r\n/g, '\n');
+    const images = [];
+    const lines = raw.split('\n');
+    const keptLines = [];
+    let inFence = false;
+
+    for (const ln of lines) {
+      if (/^```/.test(ln.trim())) {
+        inFence = !inFence;
+        keptLines.push(ln);
+        continue;
+      }
+      if (inFence) {
+        keptLines.push(ln);
+        continue;
+      }
+      const cleaned = ln.replace(/!\[([^\]]*)\]\(([^)\n]+)\)/g, (full, alt, url) => {
+        const clean = safeUrl(url);
+        if (!clean) return '';
+        const assetMatch = clean.match(/\/api\/media\/([^/?#]+)$/);
+        images.push({ src: clean, alt: alt || '', asset: assetMatch ? assetMatch[1] : '' });
+        return '';
+      });
+      // 如果整行原本只有图片，剔除后避免留下多余空洞行
+      if (ln.trim() && !cleaned.trim()) continue;
+      keptLines.push(cleaned);
+    }
+
+    const bodyMd = keptLines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+    const bodyHtml = bodyMd
+      ? mdToHtml(bodyMd, { forEditor: false, interactiveTags: true, autoLinkUrls: true, highlightQuery })
+      : '';
+    return {
+      bodyMd,
+      bodyHtml,
+      images,
+      plainLen: bodyMd.replace(/\s+/g, '').length,
+      lineCount: bodyMd ? bodyMd.split('\n').length : 0,
+    };
+  }
+
   function extractHeadings(md) {
     const lines = String(md || '').replace(/\r\n/g, '\n').split('\n');
     const out = [];
@@ -466,7 +508,7 @@ window.JingJiMarkdown = (() => {
     return out;
   }
 
-  return { mdToHtml, htmlToMd, renderCardHtml, extractHeadings, escHtml };
+  return { mdToHtml, htmlToMd, renderCardHtml, splitMediaAndRenderCard, extractHeadings, escHtml };
 })();
 
 
@@ -667,6 +709,14 @@ window.JingJiEditor = class JingJiEditor {
           if (!this.richEl.children.length) this.richEl.innerHTML = '<p><br></p>';
           this._emitChange();
         }
+        return;
+      }
+
+      const figImg = e.target.closest('figure.jj-figure img, img.jj-inline-img');
+      if (figImg && window.JingJiApp?.openLightbox) {
+        const allImgs = [...this.richEl.querySelectorAll('figure.jj-figure img, img.jj-inline-img')];
+        const idx = Math.max(0, allImgs.indexOf(figImg));
+        window.JingJiApp.openLightbox(allImgs.map(im => im.getAttribute('src') || im.src), idx);
         return;
       }
 

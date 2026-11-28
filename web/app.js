@@ -61,6 +61,7 @@ window.JingJiApp = (() => {
   let dirtyDocPayload = null;
   let lastKnownSyncAt = 0;
   let sentinelObserver = null;
+  let lightboxState = { images: [], index: 0, actualSize: false };
 
   const $ = id => document.getElementById(id);
   const esc = s => window.JingJiMarkdown.escHtml(s);
@@ -208,6 +209,7 @@ window.JingJiApp = (() => {
     document.querySelectorAll('#fsPresetGrid .fs-preset-btn').forEach(btn => {
       btn.classList.toggle('is-active', Number(btn.dataset.fs) === fs);
     });
+    requestAnimationFrame(() => syncAllVisibleCardCollapse());
   }
 
   function stepFontSize(delta) {
@@ -624,8 +626,28 @@ window.JingJiApp = (() => {
          <button type="button" class="memo-op-btn danger-hover" data-act="trash">删除</button>`;
 
     const contentStr = n.content || '';
-    const longContent = contentStr.length > 380 || contentStr.split('\n').length > 10;
-    const isCollapsed = longContent && !q && !state.expandedMemos.has(n.id);
+    const parsed = window.JingJiMarkdown.splitMediaAndRenderCard(contentStr, q);
+    const heuristicLong = parsed.plainLen > 190 || parsed.lineCount >= 8;
+    const isExpanded = state.expandedMemos.has(n.id);
+    const isCollapsed = heuristicLong && !q && !isExpanded;
+
+    let imgGridHtml = '';
+    if (parsed.images.length) {
+      const canOcr = state.isLocal;
+      const cells = parsed.images.map((im, idx) => {
+        const dataAsset = im.asset ? ` data-asset="${esc(im.asset)}"` : '';
+        const ocrBtn = (canOcr && im.asset)
+          ? `<button type="button" class="jj-fig-ocr" data-asset="${esc(im.asset)}" title="离线提取图中文字">🔍 识字</button>`
+          : '';
+        return (
+          `<div class="memo-img-cell" data-img-idx="${idx}" title="点击查看完整原图">` +
+          `<img src="${esc(im.src)}" alt="${esc(im.alt)}" loading="lazy"${dataAsset}/>` +
+          ocrBtn +
+          `</div>`
+        );
+      }).join('');
+      imgGridHtml = `<div class="memo-img-grid" data-count="${parsed.images.length}">${cells}</div>`;
+    }
 
     card.innerHTML = `
       <div class="memo-head">
@@ -637,8 +659,18 @@ window.JingJiApp = (() => {
         <div class="memo-ops">${opsHtml}</div>
       </div>
       ${isDoc && n.title ? `<h3 class="memo-doc-title" data-act="open-doc">${esc(n.title)}</h3>` : ''}
-      <div class="jj-prose memo-body${isCollapsed ? ' is-collapsed' : ''}">${window.JingJiMarkdown.renderCardHtml(contentStr, q)}</div>
-      ${longContent && !q ? `<button type="button" class="memo-fold-btn" data-act="toggle-fold">${isCollapsed ? '展开全文 ▾' : '收起正文 ▴'}</button>` : ''}
+      ${parsed.bodyHtml ? `
+        <div class="memo-body-wrap">
+          <div class="jj-prose memo-body${isCollapsed ? ' is-collapsed' : ''}">${parsed.bodyHtml}</div>
+          <div class="memo-collapse-mask" ${isCollapsed ? '' : 'hidden'}>
+            <button type="button" class="memo-fold-pill" data-act="toggle-fold">展开 ⌄</button>
+          </div>
+          <div class="memo-sticky-collapse" ${(heuristicLong && !q && isExpanded) ? '' : 'hidden'}>
+            <button type="button" class="memo-fold-pill" data-act="toggle-fold">收起 ⌃</button>
+          </div>
+        </div>
+      ` : ''}
+      ${imgGridHtml}
     `;
 
     if (!isDoc && !n.trashed) {
@@ -648,6 +680,42 @@ window.JingJiApp = (() => {
       });
     }
     return card;
+  }
+
+  // 根据真实 DOM 高度精准校准折叠状态（字号放大/缩小时同样准确无误）
+  function syncCardCollapseDOM(card) {
+    if (state.searchQuery.trim()) return;
+    const bodyEl = card.querySelector('.memo-body');
+    const maskEl = card.querySelector('.memo-collapse-mask');
+    const stickyEl = card.querySelector('.memo-sticky-collapse');
+    if (!bodyEl || !maskEl || !stickyEl) return;
+
+    const nid = card.dataset.id;
+    const isExpanded = state.expandedMemos.has(nid);
+    if (isExpanded) {
+      bodyEl.classList.remove('is-collapsed');
+      maskEl.hidden = true;
+      const cs = getComputedStyle(bodyEl);
+      const maxFoldPx = (parseFloat(cs.lineHeight) || 32) * 7.2;
+      stickyEl.hidden = bodyEl.scrollHeight <= maxFoldPx + 24;
+      return;
+    }
+
+    // 临时测量自然高度 vs 7.2 行阈值
+    bodyEl.classList.add('is-collapsed');
+    const overflows = bodyEl.scrollHeight > bodyEl.clientHeight + 20;
+    if (overflows) {
+      maskEl.hidden = false;
+      stickyEl.hidden = true;
+    } else {
+      bodyEl.classList.remove('is-collapsed');
+      maskEl.hidden = true;
+      stickyEl.hidden = true;
+    }
+  }
+
+  function syncAllVisibleCardCollapse() {
+    document.querySelectorAll('#memoStreamList .memo-card').forEach(syncCardCollapseDOM);
   }
 
   function renderStreamList({ resetScroll = false } = {}) {
@@ -702,10 +770,14 @@ window.JingJiApp = (() => {
     const q = state.searchQuery.trim();
     const frag = document.createDocumentFragment();
 
+    const newCards = [];
     for (let i = start; i < end; i++) {
-      frag.appendChild(buildSingleStreamCard(items[i], q, folderMap));
+      const c = buildSingleStreamCard(items[i], q, folderMap);
+      newCards.push(c);
+      frag.appendChild(c);
     }
     $('memoStreamList').appendChild(frag);
+    newCards.forEach(syncCardCollapseDOM);
     state.streamRenderedCount = end;
 
     const sentinel = $('streamLoadSentinel');
@@ -769,19 +841,34 @@ window.JingJiApp = (() => {
       const wiki = e.target.closest('.jj-wikilink');
       if (wiki) { openByTitle(wiki.dataset.wikilink); return; }
 
+      const imgCell = e.target.closest('.memo-img-cell');
+      if (imgCell) {
+        const allImgs = [...card.querySelectorAll('.memo-img-cell img')].map(im => im.getAttribute('src') || im.src);
+        const idx = Number(imgCell.dataset.imgIdx) || 0;
+        openLightbox(allImgs, idx);
+        return;
+      }
+
       const zoomImg = e.target.closest('img.jj-zoomable, img.jj-inline-img');
-      if (zoomImg) { openLightbox(zoomImg.src); return; }
+      if (zoomImg) { openLightbox([zoomImg.getAttribute('src') || zoomImg.src], 0); return; }
 
       const actEl = e.target.closest('[data-act]');
       if (!actEl) return;
       const act = actEl.dataset.act;
 
       if (act === 'toggle-fold') {
-        if (state.expandedMemos.has(n.id)) state.expandedMemos.delete(n.id);
+        const wasExpanded = state.expandedMemos.has(n.id);
+        const ws = $('streamWorkspace');
+        const prevTop = card.getBoundingClientRect().top;
+        const wsTop = ws.getBoundingClientRect().top;
+
+        if (wasExpanded) state.expandedMemos.delete(n.id);
         else state.expandedMemos.add(n.id);
-        const replacement = buildSingleStreamCard(n, state.searchQuery.trim(), new Map(state.folders.map(f => [f.id, f])));
-        card.replaceWith(replacement);
-        window.JingJiCloud?.hydrateVisibleImages?.();
+
+        syncCardCollapseDOM(card);
+        if (wasExpanded && prevTop < wsTop) {
+          ws.scrollTop += (card.getBoundingClientRect().top - wsTop - 16);
+        }
       } else if (act === 'share-card') {
         window.JingJiShareCard?.open(n);
       } else if (act === 'pin') {
@@ -1132,9 +1219,40 @@ window.JingJiApp = (() => {
     });
   }
 
-  function openLightbox(src) {
-    $('imgLightboxTarget').src = src;
+  function renderLightboxView() {
+    const lb = $('imgLightbox');
+    const imgEl = $('imgLightboxTarget');
+    const list = lightboxState.images;
+    if (!list.length) { lb.hidden = true; return; }
+    const idx = ((lightboxState.index % list.length) + list.length) % list.length;
+    lightboxState.index = idx;
+
+    imgEl.onload = () => {
+      // 超长截图（高宽比 > 2.2）自动开启原尺寸纵向阅读模式，避免缩成一条看不清
+      if (imgEl.naturalHeight > imgEl.naturalWidth * 2.2 && !lightboxState._manualZoom) {
+        lightboxState.actualSize = true;
+        syncLightboxZoomUI();
+      }
+    };
+    imgEl.src = list[idx];
+    $('lightboxCounter').textContent = list.length > 1 ? `${idx + 1} / ${list.length}` : '原图查看';
+    $('btnLightboxPrev').hidden = list.length <= 1;
+    $('btnLightboxNext').hidden = list.length <= 1;
+    syncLightboxZoomUI();
+    $('lightboxStage').scrollTop = 0;
+  }
+
+  function syncLightboxZoomUI() {
+    $('imgLightbox').classList.toggle('is-actual', !!lightboxState.actualSize);
+    $('btnLightboxZoom').textContent = lightboxState.actualSize ? '🗗 适应窗口' : '🔍 1:1 原尺寸';
+  }
+
+  function openLightbox(imagesOrSrc, startIdx = 0) {
+    const arr = Array.isArray(imagesOrSrc) ? imagesOrSrc.filter(Boolean) : [imagesOrSrc].filter(Boolean);
+    if (!arr.length) return;
+    lightboxState = { images: arr, index: startIdx, actualSize: false, _manualZoom: false };
     $('imgLightbox').hidden = false;
+    renderLightboxView();
   }
 
   /* ══════════════════════ UI 事件绑定 ══════════════════════ */
@@ -1415,7 +1533,36 @@ window.JingJiApp = (() => {
     document.querySelectorAll('.modal-backdrop').forEach(bd => {
       bd.addEventListener('click', e => { if (e.target === bd) bd.hidden = true; });
     });
-    $('imgLightbox').onclick = () => { $('imgLightbox').hidden = true; };
+    $('btnCloseLightbox').onclick = () => { $('imgLightbox').hidden = true; };
+    $('btnLightboxPrev').onclick = e => {
+      e.stopPropagation();
+      lightboxState.index--;
+      lightboxState._manualZoom = false;
+      lightboxState.actualSize = false;
+      renderLightboxView();
+    };
+    $('btnLightboxNext').onclick = e => {
+      e.stopPropagation();
+      lightboxState.index++;
+      lightboxState._manualZoom = false;
+      lightboxState.actualSize = false;
+      renderLightboxView();
+    };
+    $('btnLightboxZoom').onclick = e => {
+      e.stopPropagation();
+      lightboxState._manualZoom = true;
+      lightboxState.actualSize = !lightboxState.actualSize;
+      syncLightboxZoomUI();
+    };
+    $('imgLightboxTarget').onclick = e => {
+      e.stopPropagation();
+      lightboxState._manualZoom = true;
+      lightboxState.actualSize = !lightboxState.actualSize;
+      syncLightboxZoomUI();
+    };
+    $('lightboxStage').addEventListener('click', e => {
+      if (e.target === $('lightboxStage')) $('imgLightbox').hidden = true;
+    });
 
     window.addEventListener('keydown', e => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
@@ -1441,6 +1588,14 @@ window.JingJiApp = (() => {
       } else if (e.key === 'F11' && !isStreamMode()) {
         e.preventDefault();
         toggleZenMode();
+      } else if (!$('imgLightbox').hidden && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+        e.preventDefault();
+        if (lightboxState.images.length > 1) {
+          lightboxState.index += (e.key === 'ArrowRight' ? 1 : -1);
+          lightboxState._manualZoom = false;
+          lightboxState.actualSize = false;
+          renderLightboxView();
+        }
       } else if (e.key === 'Escape') {
         $('imgLightbox').hidden = true;
         $('cloudModal').hidden = true;
@@ -1485,6 +1640,7 @@ window.JingJiApp = (() => {
     reloadDataSilently,
     onCloudStateChanged: updateCloudBadge,
     openByTitle,
+    openLightbox,
     canOcr: () => state.isLocal,
   };
 })();
