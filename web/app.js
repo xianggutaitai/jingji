@@ -76,13 +76,6 @@ window.JingJiApp = (() => {
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${hm}`;
   }
 
-  function fmtPoeticToday(totalNotes) {
-    const d = new Date();
-    const months = ['一月', '二月', '三月', '四月', '五月', '六月', '七月', '八月', '九月', '十月', '十一月', '十二月'];
-    const wk = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][d.getDay()];
-    return `${months[d.getMonth()]}${d.getDate()}日 · ${wk} · 共 ${totalNotes} 则`;
-  }
-
   async function api(path, options = {}) {
     try {
       const resp = await fetch(path, options);
@@ -524,23 +517,16 @@ window.JingJiApp = (() => {
   }
 
   function renderStreamHeader() {
-    const activeTotal = state.notes.reduce((acc, n) => acc + (n.trashed ? 0 : 1), 0);
-    const metaEl = $('zenHeaderMeta');
     const chip = $('activeFilterChip');
-
     if (state.filterTag) {
-      metaEl.hidden = true;
       chip.hidden = false;
       $('activeFilterText').textContent = '#' + state.filterTag;
     } else if (state.nav !== 'all') {
       const navLabels = { pinned: '置顶', review: '漫步', trash: '废纸篓（保留30天）' };
-      metaEl.hidden = true;
       chip.hidden = false;
       $('activeFilterText').textContent = navLabels[state.nav] || '';
     } else {
       chip.hidden = true;
-      metaEl.hidden = false;
-      metaEl.textContent = fmtPoeticToday(activeTotal);
     }
 
     $('quickComposerCard').hidden = (state.nav === 'trash' || state.nav === 'review');
