@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="paper" data-mode="memos">
+<head>
+  <meta charset="utf-8"/>
+<meta name="jingji-cloud-only" content="1"/>
+<script>window.JINGJI_CLOUD_ONLY=true;</script>
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover"/>
+  <meta name="apple-mobile-web-app-capable" content="yes"/>
+  <meta name="apple-mobile-web-app-status-bar-style" content="default"/>
+  <meta name="apple-mobile-web-app-title" content="静记"/>
+  <meta name="theme-color" content="#f7f4ee" id="metaThemeColor"/>
+  <title>静记 · 私享速记与长文笔记</title>
+  <link rel="manifest" href="./manifest.json"/>
+  <link rel="apple-touch-icon" href="./web/icon-180.png"/>
+  <link rel="icon" type="image/png" href="./web/icon-180.png"/>
+  <link rel="stylesheet" href="./web/style.css"/>
+</head>
+<body>
+  <!-- 服务断线提示条（仅电脑局域网模式） -->
+  <div id="offlineBanner" class="offline-banner" hidden>
+    <span>⚠ 暂时连不上本机静记服务，当前编辑内容仍保留在页面内，正在自动重连…</span>
+    <button type="button" class="btn tiny" id="btnRetryConn">立即重试</button>
+  </div>
+
+  <div id="appShell" class="app-shell">
+    <!-- ══════════════ 左侧导航栏（电脑端常驻 / 手机端为「归档」页） ══════════════ -->
+    <aside id="sidebar" class="sidebar">
+      <div class="sb-brand">
+        <div class="sb-logo">
+          <img src="./web/icon-180.png" alt="静记" class="sb-logo-img"/>
+          <span class="sb-brand-name">静记</span>
+        </div>
+        <button type="button" class="cloud-pill" id="btnOpenCloud" title="Google 云盘双向同步与手机配对">
+          <span class="cloud-dot" id="cloudStatusDot"></span>
+          <span id="cloudStatusText">云同步</span>
+        </button>
+      </div>
+
+      <div class="sb-quick-actions">
+        <button type="button" class="btn sb-new-doc" id="btnNewDoc">＋ 新建文稿</button>
+        <button type="button" class="btn ghost sb-new-memo" id="btnJumpQuick" title="聚焦速记输入框">⚡ 速记</button>
+      </div>
+
+      <nav class="sb-nav" id="primaryNav">
+        <button type="button" class="sb-item is-active" data-nav="memos">
+          <span class="sb-ico">⚡</span><span>速记流</span><span class="sb-cnt" id="cntMemos">0</span>
+        </button>
+        <button type="button" class="sb-item" data-nav="docs">
+          <span class="sb-ico">📄</span><span>全部文稿</span><span class="sb-cnt" id="cntDocs">0</span>
+        </button>
+        <button type="button" class="sb-item" data-nav="all">
+          <span class="sb-ico">🌐</span><span>全部笔记</span><span class="sb-cnt" id="cntAll">0</span>
+        </button>
+        <button type="button" class="sb-item" data-nav="pinned">
+          <span class="sb-ico">📌</span><span>已置顶</span><span class="sb-cnt" id="cntPinned">0</span>
+        </button>
+        <button type="button" class="sb-item" data-nav="review">
+          <span class="sb-ico">🎲</span><span>随机漫步</span>
+        </button>
+        <button type="button" class="sb-item" data-nav="trash">
+          <span class="sb-ico">🗑</span><span>回收站</span><span class="sb-cnt" id="cntTrash">0</span>
+        </button>
+      </nav>
+
+      <!-- 12周活跃热力图 -->
+      <div class="sb-heatmap-card">
+        <div class="sb-sec-head">
+          <span>记录热力</span>
+          <span id="heatmapStat" class="muted" style="font-size:.82em"></span>
+        </div>
+        <div id="heatmapGrid" class="heatmap-grid" title="点击格子按日期筛选"></div>
+      </div>
+
+      <!-- 文件夹分组 -->
+      <div class="sb-section">
+        <div class="sb-sec-head">
+          <span>文稿文件夹</span>
+          <button type="button" class="sb-add-btn" id="btnAddFolder" title="新建文件夹">＋</button>
+        </div>
+        <div id="folderList" class="sb-list"></div>
+      </div>
+
+      <!-- 多级 #标签 树 -->
+      <div class="sb-section sb-tags-sec">
+        <div class="sb-sec-head">
+          <span># 全部标签</span>
+          <span id="cntTagsTotal" class="muted" style="font-size:.82em"></span>
+        </div>
+        <div id="tagTree" class="sb-tag-list"></div>
+      </div>
+
+      <!-- 底部工具 -->
+      <div class="sb-footer">
+        <button type="button" class="sb-foot-btn" id="btnImportFiles" title="导入 .md / .txt / flomo 导出 HTML">📥 导入</button>
+        <button type="button" class="sb-foot-btn" id="btnOpenExportDir" title="打开本机自动生成的 Markdown 文件夹" hidden>📂 MD目录</button>
+        <a class="sb-foot-btn" id="btnExportZip" href="./api/export-zip" download title="打包下载全部 Markdown 与原图">📦 备份</a>
+        <button type="button" class="sb-foot-btn" id="btnOpenTheme" title="调字号、行距与纸色主题">Aa 外观</button>
+      </div>
+      <input type="file" id="importFileInput" accept=".md,.markdown,.txt,.html,.htm" multiple hidden/>
+    </aside>
+
+    <!-- ══════════════ 主工作区 ══════════════ -->
+    <main class="workspace">
+      <!-- 顶部全局搜索与状态栏（速记流/随机漫步模式 & 手机顶部栏） -->
+      <header class="topbar" id="streamTopbar">
+        <div class="tb-left">
+          <h1 class="tb-title" id="currentViewTitle">⚡ 速记流</h1>
+          <span class="tb-filter-chip" id="activeFilterChip" hidden>
+            <span id="activeFilterText"></span>
+            <button type="button" id="btnClearFilter" title="清除筛选">✕</button>
+          </span>
+        </div>
+        <div class="tb-right">
+          <div class="search-box">
+            <input type="search" id="globalSearchInput" class="inp search-inp" placeholder="搜索速记、文稿或 #标签 (Ctrl+K)…"/>
+          </div>
+          <button type="button" class="btn ghost tiny mobile-only" id="btnMobileThemeTop">Aa</button>
+          <button type="button" class="btn ghost tiny mobile-only" id="btnMobileSyncTop">☁</button>
+        </div>
+      </header>
+
+      <!-- ── 视图 1：速记流 / 全部流 / 随机漫步 ── -->
+      <section id="streamWorkspace" class="stream-workspace">
+        <!-- 手机未配对引导卡片（仅手机独立端未绑云盘时展示） -->
+        <div id="mobilePairGuide" class="pair-guide-banner" hidden>
+          <div>
+            <b>☁ 尚未绑定 Google 云盘</b>
+            <div class="muted" style="font-size:.9em;margin-top:.2em">当前笔记保存在手机本机；点右侧粘贴电脑配对码即可双向同步。</div>
+          </div>
+          <button type="button" class="btn tiny" id="btnBannerPair">立即绑定</button>
+        </div>
+
+        <!-- 顶部常驻速记输入器 -->
+        <div id="quickComposerCard" class="composer-card">
+          <div id="quickEditorMount"></div>
+          <div class="composer-foot">
+            <span class="muted composer-hint">支持 <code>#多级/标签</code> · <code>- [ ] </code>待办 · <code>Ctrl+V</code> 粘贴截图</span>
+            <div class="composer-actions">
+              <button type="button" class="btn ghost tiny" id="btnPromoteDraftToDoc" title="将当前草稿展开为结构化长文">转为长文 ↗</button>
+              <button type="button" class="btn" id="btnSubmitMemo">发送速记</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 随机漫步控制条 -->
+        <div id="reviewBar" class="review-bar" hidden>
+          <div>
+            <b>🎲 灵感漫步</b>
+            <span class="muted" style="margin-left:.5em;font-size:.92em">重温过去的思考碎片，让旧笔记产生新连接</span>
+          </div>
+          <button type="button" class="btn ghost tiny" id="btnShuffleReview">↻ 换一批灵感</button>
+        </div>
+
+        <!-- 卡片列表 -->
+        <div id="memoStreamList" class="memo-stream-list"></div>
+      </section>
+
+      <!-- ── 视图 2：分栏文稿库（左列表 + 右全屏所见即所得编辑器） ── -->
+      <section id="docWorkspace" class="doc-workspace" hidden>
+        <!-- 中栏：文稿列表 -->
+        <div class="doc-list-pane" id="docListPane">
+          <div class="dlp-head">
+            <div class="dlp-title-row">
+              <strong id="docListHeading">全部文稿</strong>
+              <button type="button" class="btn tiny" id="btnCreateDocInPane">＋ 新建</button>
+            </div>
+            <div class="dlp-filter-row">
+              <input type="search" id="docSearchInput" class="inp tiny" placeholder="筛选文稿标题或正文…" style="flex:1"/>
+              <select id="docSortSelect" class="inp tiny" style="width:auto">
+                <option value="mt">按修改时间</option>
+                <option value="ct">按创建时间</option>
+                <option value="title">按标题排序</option>
+              </select>
+            </div>
+          </div>
+          <div id="docCardsList" class="doc-cards-list"></div>
+        </div>
+
+        <!-- 右栏：长文正文工作台 -->
+        <div class="doc-editor-pane" id="docEditorPane">
+          <div id="docEmptyState" class="doc-empty-state">
+            <div style="font-size:2.4em;margin-bottom:.3em">📄</div>
+            <div>选择左侧一篇文稿，或点击「＋ 新建文稿」开始写作</div>
+          </div>
+
+          <div id="docActiveWrap" class="doc-active-wrap" hidden>
+            <div class="dep-topbar">
+              <div class="dep-left">
+                <button type="button" class="btn ghost tiny mobile-only" id="btnMobileBackToList">← 列表</button>
+                <select id="docFolderSelect" class="inp tiny dep-folder-sel" title="所属文件夹"></select>
+                <button type="button" class="btn ghost tiny" id="btnToggleDocPin" title="置顶此文稿">📌 置顶</button>
+              </div>
+              <div class="dep-right">
+                <span id="docSaveIndicator" class="save-ind muted">已保存</span>
+                <button type="button" class="btn ghost tiny" id="btnToggleOutline" title="章节目录大纲">目录</button>
+                <button type="button" class="btn ghost tiny" id="btnOpenHistory" title="查看与恢复历史版本">历史</button>
+                <button type="button" class="btn ghost tiny" id="btnDownloadSingleMd" title="下载此篇 .md 文件">导出 .md</button>
+                <button type="button" class="btn ghost tiny" id="btnDocToMemo" title="转换为卡片速记">转速记</button>
+                <button type="button" class="btn ghost tiny danger-hover" id="btnTrashDoc" title="移入回收站">🗑</button>
+              </div>
+            </div>
+
+            <div class="dep-scroll-area" id="docScrollArea">
+              <div class="dep-paper">
+                <input type="text" id="docTitleInput" class="doc-title-inp" placeholder="无标题文稿…"/>
+
+                <!-- 标签胶囊栏 -->
+                <div class="doc-tags-bar" id="docTagsBar">
+                  <div id="docTagPills" class="doc-tag-pills"></div>
+                  <input type="text" id="docAddTagInput" class="doc-tag-inp" placeholder="+ 添加标签 回车"/>
+                </div>
+
+                <!-- 大纲面板（可折叠） -->
+                <div id="docOutlineBox" class="doc-outline-box" hidden></div>
+
+                <!-- 富文本/Markdown 双模编辑器挂载点 -->
+                <div id="docEditorMount" class="doc-editor-mount"></div>
+
+                <!-- 底部字数统计与反向链接 -->
+                <div class="doc-footer-meta">
+                  <span id="docMetaStats" class="muted"></span>
+                  <div id="docBacklinksBox" class="backlinks-box" hidden>
+                    <div class="bl-head">🔗 反向链接（引用了本文的笔记）</div>
+                    <div id="docBacklinksList" class="bl-list"></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- ══════════════ 手机底部导航栏 ══════════════ -->
+  <nav class="mobile-tabbar" id="mobileTabbar">
+    <button type="button" class="mtab is-active" data-mtab="memos">
+      <span class="mtab-ico">⚡</span><span>速记</span>
+    </button>
+    <button type="button" class="mtab" data-mtab="docs">
+      <span class="mtab-ico">📄</span><span>文稿</span>
+    </button>
+    <button type="button" class="mtab mtab-plus" id="btnMobileQuickNew" title="新建文稿">＋</button>
+    <button type="button" class="mtab" data-mtab="browse">
+      <span class="mtab-ico">🏷</span><span>归档</span>
+    </button>
+    <button type="button" class="mtab" data-mtab="cloud">
+      <span class="mtab-ico">☁</span><span>同步</span>
+    </button>
+  </nav>
+
+  <!-- ══════════════ 弹窗 1：Google 云盘同步与手机配对 ══════════════ -->
+  <div id="cloudModal" class="modal-backdrop" hidden>
+    <div class="modal-panel">
+      <div class="modal-head">
+        <h3>☁ 云端同步与手机联动</h3>
+        <button type="button" class="modal-close" data-close="cloudModal">✕</button>
+      </div>
+      <div id="cloudModalBody" class="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- ══════════════ 弹窗 2：外观与排版设置（本机独立保存，双端互不覆盖） ══════════════ -->
+  <div id="themeModal" class="modal-backdrop" hidden>
+    <div class="modal-panel" style="max-width:440px">
+      <div class="modal-head">
+        <h3>Aa 外观与排版偏好</h3>
+        <button type="button" class="modal-close" data-close="themeModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="pref-row">
+          <label>纸色主题</label>
+          <div class="theme-swatches" id="themeSwatches">
+            <button type="button" class="swatch" data-t="paper" style="background:#f7f4ee;color:#2b2825">纸白</button>
+            <button type="button" class="swatch" data-t="warm" style="background:#f4e8d0;color:#3a3226">米黄</button>
+            <button type="button" class="swatch" data-t="green" style="background:#d3e5d3;color:#1f2b21">豆绿</button>
+            <button type="button" class="swatch" data-t="white" style="background:#ffffff;color:#111111">纯白</button>
+            <button type="button" class="swatch" data-t="night" style="background:#181b20;color:#b8c0ca">夜色</button>
+            <button type="button" class="swatch" data-t="black" style="background:#000000;color:#f2f2f2">纯黑</button>
+          </div>
+        </div>
+        <div class="pref-row">
+          <label>正文字号 <b id="lblFsVal">17px</b></label>
+          <input type="range" id="rngFontSize" min="14" max="28" step="1" value="17" style="width:100%"/>
+        </div>
+        <div class="pref-row">
+          <label>正文行距 <b id="lblLhVal">1.8</b></label>
+          <input type="range" id="rngLineHeight" min="1.45" max="2.35" step="0.05" value="1.8" style="width:100%"/>
+        </div>
+        <div class="pref-row">
+          <label>正文字体</label>
+          <select id="selFontFamily" class="inp">
+            <option value="sans">系统黑体 / 思源黑体（默认清晰）</option>
+            <option value="serif">衬线宋体（书卷阅读感）</option>
+            <option value="kai">楷体 / 霞鹜文楷（温润手写感）</option>
+          </select>
+        </div>
+        <div class="pref-row">
+          <label>文稿版心宽度</label>
+          <select id="selPaperWidth" class="inp">
+            <option value="760px">舒适标准（760px）</option>
+            <option value="960px">宽阔研报（960px）</option>
+            <option value="100%">全宽铺满</option>
+          </select>
+        </div>
+        <p class="muted" style="font-size:.85em;margin:.8em 0 0">
+          注：外观与字号仅保存在当前设备本地，电脑大屏与手机窄屏互不干扰。
+        </p>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══════════════ 弹窗 3：历史版本查看与恢复 ══════════════ -->
+  <div id="historyModal" class="modal-backdrop" hidden>
+    <div class="modal-panel" style="max-width:620px">
+      <div class="modal-head">
+        <h3>🕒 笔记历史版本</h3>
+        <button type="button" class="modal-close" data-close="historyModal">✕</button>
+      </div>
+      <div id="historyModalBody" class="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- ══════════════ 图片灯箱放大层 ══════════════ -->
+  <div id="imgLightbox" class="lightbox" hidden>
+    <img id="imgLightboxTarget" src="" alt=""/>
+    <button type="button" class="lightbox-close" id="btnCloseLightbox">✕</button>
+  </div>
+
+  <script src="./web/cloud.js"></script>
+  <script src="./web/editor.js"></script>
+  <script src="./web/app.js"></script>
+</body>
+</html>
