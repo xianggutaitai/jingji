@@ -1,16 +1,16 @@
-/* ══════════════ 静记 3.0 · 万级笔记虚拟分页与双模主控 (app.js) ══════════════ */
+/* ══════════════ 无念 · 纯粹禅意笔记主控 (app.js) ══════════════ */
 'use strict';
 
 window.JingJiApp = (() => {
-  const PREF_LS_KEY = 'jingji.device.prefs.v2';
-  const LEGACY_PREF_KEY = 'jingji.device.prefs.v1';
-  const DAY_THEME_LS_KEY = 'jingji.device.dayTheme.v1';
+  const PREF_LS_KEY = 'wunian.device.prefs.v3';
+  const PREV_PREF_KEY = 'jingji.device.prefs.v2';
+  const DAY_THEME_LS_KEY = 'wunian.device.dayTheme.v1';
   const QUICK_DRAFT_KEY = 'jingji.quick.draft.v1';
-  const STREAM_PAGE_SIZE = 45;  // 分页按需渲染，7,000+ 条速记零卡顿秒开
+  const STREAM_PAGE_SIZE = 45;
 
   const THEME_COLORS = {
-    paper: '#f7f4ee', warm: '#f4e8d0', green: '#d3e5d3',
-    white: '#f8f9fb', night: '#16191e', black: '#000000',
+    mist: '#f4f7f7', snow: '#f9fafa', celadon: '#e8f0f0',
+    bamboo: '#ecf1eb', night: '#13171a', black: '#080a0c',
   };
 
   const FONT_STACKS = {
@@ -24,11 +24,9 @@ window.JingJiApp = (() => {
     isLocal: false,
     canSyncJingdu: false,
     isStandalonePwa: false,
-    exportDir: '',
-    folders: [],
     notes: [],
     cloud: {},
-    nav: 'memos',          // 'memos' | 'docs' | 'all' | 'pinned' | 'review' | 'trash' | 'folder:<id>'
+    nav: 'all',           // 'all' | 'pinned' | 'review' | 'trash'
     filterTag: '',
     tagSearchQuery: '',
     tagSecCollapsed: false,
@@ -36,38 +34,29 @@ window.JingJiApp = (() => {
     expandedTagRoots: new Set(),
     expandedAllSubs: new Set(),
     searchQuery: '',
-    docSearchQuery: '',
-    docSort: 'mt',
-    activeDocId: '',
-    activeDocBacklinks: [],
     editingMemoId: '',
     expandedMemos: new Set(),
     reviewSeedIds: [],
-    zenMode: false,
     sbCollapsed: false,
     streamFilteredCache: [],
     streamRenderedCount: 0,
     prefs: {
-      theme: 'paper',
+      theme: 'mist',
       fs: window.innerWidth <= 860 ? 18 : 19,
       uiFs: window.innerWidth <= 860 ? 15.5 : 16,
       fw: 400,
-      lh: 1.85,
+      lh: 1.88,
       font: 'sans',
       pcShift: -70,
-      paperW: '740px',
     },
   };
 
   let quickEditor = null;
-  let docEditor = null;
   let inlineMemoEditor = null;
-  let docSaveTimer = null;
   let searchDebounceTimer = null;
-  let dirtyDocPayload = null;
   let lastKnownSyncAt = 0;
   let sentinelObserver = null;
-  let lightboxState = { images: [], index: 0, actualSize: false };
+  let lightboxState = { images: [], index: 0, actualSize: false, _manualZoom: false };
 
   const $ = id => document.getElementById(id);
   const esc = s => window.JingJiMarkdown.escHtml(s);
@@ -79,18 +68,19 @@ window.JingJiApp = (() => {
     const now = new Date();
     const pad = n => String(n).padStart(2, '0');
     const hm = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
-    if (d.toDateString() === now.toDateString()) return `今天 ${hm}`;
+    if (d.toDateString() === now.toDateString()) return `今日 ${hm}`;
     const yest = new Date(now);
     yest.setDate(now.getDate() - 1);
-    if (d.toDateString() === yest.toDateString()) return `昨天 ${hm}`;
+    if (d.toDateString() === yest.toDateString()) return `昨日 ${hm}`;
     if (d.getFullYear() === now.getFullYear()) return `${d.getMonth() + 1}-${pad(d.getDate())} ${hm}`;
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${hm}`;
   }
 
-  function dateKey(ms) {
-    const d = new Date(Number(ms || Date.now()));
-    const pad = n => String(n).padStart(2, '0');
-    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  function fmtPoeticToday(totalNotes) {
+    const d = new Date();
+    const months = ['一月', '二月', '三月', '四月', '五月', '六月', '七月', '八月', '九月', '十月', '十一月', '十二月'];
+    const wk = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][d.getDay()];
+    return `${months[d.getMonth()]}${d.getDate()}日 · ${wk} · 共 ${totalNotes} 则`;
   }
 
   async function api(path, options = {}) {
@@ -134,7 +124,6 @@ window.JingJiApp = (() => {
   function getEditorSuggestions() {
     const tagCounts = new Map();
     const rootCounts = new Map();
-    const noteTitles = [];
     for (const n of state.notes) {
       if (n.trashed) continue;
       for (const raw of (n.tags || [])) {
@@ -147,7 +136,6 @@ window.JingJiApp = (() => {
           rootCounts.set(root, (rootCounts.get(root) || 0) + 1);
         }
       }
-      if (n.kind === 'doc' && n.title) noteTitles.push(n.title);
     }
     for (const [root, rcnt] of rootCounts.entries()) {
       if (rcnt > (tagCounts.get(root) || 0)) tagCounts.set(root, rcnt);
@@ -155,52 +143,56 @@ window.JingJiApp = (() => {
     const sortedTags = [...tagCounts.entries()]
       .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'zh-CN'))
       .map(([name, count]) => ({ name, count }));
-    return { tags: sortedTags, notes: noteTitles };
+    return { tags: sortedTags, notes: [] };
   }
 
-  /* ══════════════════════ 字体字号、外观与专注模式 ══════════════════════ */
+  /* ══════════════════════ 字号、意境色调与水平微调 ══════════════════════ */
   function loadLocalPrefs() {
     try {
       const saved = JSON.parse(localStorage.getItem(PREF_LS_KEY) || 'null');
       if (saved && typeof saved === 'object') {
         state.prefs = { ...state.prefs, ...saved };
       } else {
-        const legacy = JSON.parse(localStorage.getItem(LEGACY_PREF_KEY) || 'null');
-        if (legacy && typeof legacy === 'object') {
-          if (legacy.theme) state.prefs.theme = legacy.theme;
-          if (legacy.font) state.prefs.font = legacy.font;
-          if (legacy.paperW) state.prefs.paperW = legacy.paperW;
+        const prev = JSON.parse(localStorage.getItem(PREV_PREF_KEY) || 'null');
+        if (prev && typeof prev === 'object') {
+          if (prev.fs) state.prefs.fs = prev.fs;
+          if (prev.uiFs) state.prefs.uiFs = prev.uiFs;
+          if (prev.fw) state.prefs.fw = prev.fw;
+          if (prev.lh) state.prefs.lh = prev.lh;
+          if (prev.font) state.prefs.font = prev.font;
+          if (Number.isFinite(Number(prev.pcShift))) state.prefs.pcShift = Number(prev.pcShift);
+          if (prev.theme === 'night' || prev.theme === 'black') state.prefs.theme = prev.theme;
+          else state.prefs.theme = 'mist';
         }
       }
     } catch { }
+    if (state.prefs.theme === 'paper' || state.prefs.theme === 'warm') state.prefs.theme = 'mist';
+    if (state.prefs.theme === 'white') state.prefs.theme = 'snow';
+    if (state.prefs.theme === 'green') state.prefs.theme = 'bamboo';
     applyPrefs();
   }
 
   function applyPrefs() {
     const p = state.prefs;
+    const theme = THEME_COLORS[p.theme] ? p.theme : 'mist';
     const fs = Math.min(30, Math.max(14, Number(p.fs) || 19));
     const uiFs = Math.min(22, Math.max(13, Number(p.uiFs) || 16));
     const fw = Number(p.fw) === 500 ? 500 : 400;
-    const lh = Number(p.lh) || 1.85;
-    const isDark = p.theme === 'night' || p.theme === 'black';
+    const lh = Number(p.lh) || 1.88;
+    const pcShift = Number.isFinite(Number(p.pcShift)) ? Math.min(140, Math.max(-280, Number(p.pcShift))) : -70;
 
-    document.documentElement.setAttribute('data-theme', p.theme || 'paper');
+    document.documentElement.setAttribute('data-theme', theme);
     document.documentElement.style.setProperty('--fs', fs + 'px');
     document.documentElement.style.setProperty('--ui-fs', uiFs + 'px');
     document.documentElement.style.setProperty('--fw', String(fw));
     document.documentElement.style.setProperty('--lh', String(lh));
     document.documentElement.style.setProperty('--font-body', FONT_STACKS[p.font] || FONT_STACKS.sans);
-    const pcShift = Number.isFinite(Number(p.pcShift)) ? Math.min(140, Math.max(-280, Number(p.pcShift))) : -70;
     document.documentElement.style.setProperty('--pc-shift', pcShift + 'px');
-    document.documentElement.style.setProperty('--paper-w', p.paperW || '740px');
+
     const metaTheme = $('metaThemeColor');
-    if (metaTheme) metaTheme.content = THEME_COLORS[p.theme] || '#f7f4ee';
+    if (metaTheme) metaTheme.content = THEME_COLORS[theme] || '#f4f7f7';
 
-    const icon = isDark ? '☀️' : '🌙';
-    if ($('btnToggleNight')) $('btnToggleNight').textContent = icon;
-    if ($('btnMobileNightTop')) $('btnMobileNightTop').textContent = icon;
-
-    if ($('lblTopFs')) $('lblTopFs').textContent = `Aa ${fs}px`;
+    if ($('lblTopFs')) $('lblTopFs').textContent = String(fs);
     if ($('lblFsVal')) $('lblFsVal').textContent = fs + 'px';
     if ($('rngFontSize')) $('rngFontSize').value = fs;
     if ($('lblUiFsVal')) $('lblUiFsVal').textContent = uiFs + 'px';
@@ -211,13 +203,13 @@ window.JingJiApp = (() => {
     if ($('selFontWeight')) $('selFontWeight').value = String(fw);
     if ($('rngPcShift')) $('rngPcShift').value = pcShift;
     if ($('lblPcShiftVal')) {
-      const desc = pcShift === 0 ? '屏幕正中 (0px)' : (pcShift < 0 ? `比正中偏左 (${pcShift}px)` : `比正中偏右 (+${pcShift}px)`);
-      $('lblPcShiftVal').textContent = desc;
+      $('lblPcShiftVal').textContent = pcShift === 0
+        ? '屏幕正中 (0px)'
+        : (pcShift < 0 ? `比正中偏左 (${pcShift}px)` : `比正中偏右 (+${pcShift}px)`);
     }
-    if ($('selPaperWidth')) $('selPaperWidth').value = (p.paperW === '760px' ? '740px' : (p.paperW || '740px'));
 
     document.querySelectorAll('#themeSwatches .swatch').forEach(btn => {
-      btn.classList.toggle('is-active', btn.dataset.t === p.theme);
+      btn.classList.toggle('is-active', btn.dataset.t === theme);
     });
     document.querySelectorAll('#fsPresetGrid .fs-preset-btn').forEach(btn => {
       btn.classList.toggle('is-active', Number(btn.dataset.fs) === fs);
@@ -230,10 +222,9 @@ window.JingJiApp = (() => {
     const curUi = Number(state.prefs.uiFs) || 16;
     const nextFs = Math.min(30, Math.max(14, curFs + delta));
     if (nextFs === curFs) return;
-    // 联动微调界面字号（正文每增减 2px，侧栏与按钮联动增减 1px）
     const nextUi = Math.min(22, Math.max(13, Math.round((curUi + delta * 0.5) * 2) / 2));
     savePrefs({ fs: nextFs, uiFs: nextUi });
-    window.JingJiToast?.show?.(`字号已调至 ${nextFs}px`, 1100);
+    window.JingJiToast?.show?.(`字号 ${nextFs}`, 900);
   }
 
   function savePrefs(patch) {
@@ -247,17 +238,11 @@ window.JingJiApp = (() => {
 
   function toggleDayNight() {
     const isDark = state.prefs.theme === 'night' || state.prefs.theme === 'black';
-    if (isDark) savePrefs({ theme: localStorage.getItem(DAY_THEME_LS_KEY) || 'paper' });
+    if (isDark) savePrefs({ theme: localStorage.getItem(DAY_THEME_LS_KEY) || 'mist' });
     else {
-      try { localStorage.setItem(DAY_THEME_LS_KEY, state.prefs.theme || 'paper'); } catch { }
+      try { localStorage.setItem(DAY_THEME_LS_KEY, state.prefs.theme || 'mist'); } catch { }
       savePrefs({ theme: 'night' });
     }
-  }
-
-  function toggleZenMode() {
-    state.zenMode = !state.zenMode;
-    document.documentElement.setAttribute('data-zen', state.zenMode ? '1' : '0');
-    $('btnToggleZen').textContent = state.zenMode ? '退出专注' : '⛶ 专注';
   }
 
   function toggleSidebarCollapse() {
@@ -273,8 +258,6 @@ window.JingJiApp = (() => {
     state.isLocal = !!d.isLocal;
     state.canSyncJingdu = !!d.canSyncJingdu;
     state.isStandalonePwa = !!d.isStandalonePwa;
-    state.exportDir = d.exportDir || '';
-    state.folders = d.folders || [];
     state.notes = d.notes || [];
     state.cloud = d.cloud || {};
     lastKnownSyncAt = Number(state.cloud.lastSyncAt || 0);
@@ -286,32 +269,20 @@ window.JingJiApp = (() => {
     renderAll();
 
     if (location.hash === '#quick') {
-      switchNav('memos');
       setTimeout(() => quickEditor?.focus(), 100);
     }
   }
 
   async function reloadDataSilently() {
-    if (dirtyDocPayload) await flushActiveDocSave();
     try {
       const d = await api('./api/bootstrap');
-      state.folders = d.folders || [];
       state.notes = d.notes || [];
       state.cloud = d.cloud || {};
       lastKnownSyncAt = Number(state.cloud.lastSyncAt || 0);
       updateCloudBadge(state.cloud);
       renderSidebar();
-      if (isStreamMode()) {
-        if (!state.editingMemoId) renderStreamList({ resetScroll: false });
-      } else {
-        renderDocList();
-        if (state.activeDocId) {
-          const fresh = state.notes.find(x => x.id === state.activeDocId);
-          if (fresh && docEditor && document.activeElement !== docEditor.richEl && document.activeElement !== docEditor.srcEl && document.activeElement !== $('docTitleInput')) {
-            openDocInEditor(fresh.id, { preserveMobilePane: true });
-          }
-        }
-      }
+      renderStreamHeader();
+      if (!state.editingMemoId) renderStreamList({ resetScroll: false });
       setTimeout(() => window.JingJiCloud?.hydrateVisibleImages?.(), 80);
     } catch { }
   }
@@ -321,28 +292,25 @@ window.JingJiApp = (() => {
     const dot = $('cloudStatusDot');
     const txt = $('cloudStatusText');
     dot.className = 'cloud-dot';
-    if (st?.syncing) { dot.classList.add('is-sync'); txt.textContent = '同步中…'; }
-    else if (st?.lastError) { dot.classList.add('is-err'); txt.textContent = '同步异常'; }
-    else if (st?.connected) { dot.classList.add('is-ok'); txt.textContent = '已同步'; }
-    else { txt.textContent = '云同步'; }
+    if (st?.syncing) { dot.classList.add('is-sync'); txt.textContent = '同步中'; }
+    else if (st?.lastError) { dot.classList.add('is-err'); txt.textContent = '待重试'; }
+    else if (st?.connected) { dot.classList.add('is-ok'); txt.textContent = '已同'; }
+    else { txt.textContent = '云端'; }
 
     const pairGuide = $('mobilePairGuide');
     if (pairGuide) pairGuide.hidden = !(state.isStandalonePwa && !st?.connected);
   }
 
-  /* ══════════════════════ 侧边栏统计、热力图、文件夹与高频标签树 ══════════════════════ */
+  /* ══════════════════════ 侧栏统计与三层可折叠标签树 ══════════════════════ */
   function renderSidebar() {
-    let memoCnt = 0, docCnt = 0, pinCnt = 0, trashCnt = 0;
+    let pinCnt = 0, trashCnt = 0;
     const activeNotes = [];
     for (const n of state.notes) {
       if (n.trashed) { trashCnt++; continue; }
       activeNotes.push(n);
-      if (n.kind === 'doc') docCnt++; else memoCnt++;
       if (n.pinned) pinCnt++;
     }
 
-    $('cntMemos').textContent = memoCnt;
-    $('cntDocs').textContent = docCnt;
     $('cntAll').textContent = activeNotes.length;
     $('cntPinned').textContent = pinCnt;
     $('cntTrash').textContent = trashCnt;
@@ -351,82 +319,14 @@ window.JingJiApp = (() => {
       btn.classList.toggle('is-active', btn.dataset.nav === state.nav && !state.filterTag);
     });
 
-    renderFolders(activeNotes);
     renderTagTree(activeNotes);
-  }
-
-  function renderFolders(activeNotes) {
-    const listEl = $('folderList');
-    listEl.innerHTML = '';
-    const docCounts = new Map();
-    for (const n of activeNotes) {
-      if (n.kind === 'doc') {
-        const fid = n.folder || 'inbox';
-        docCounts.set(fid, (docCounts.get(fid) || 0) + 1);
-      }
-    }
-
-    for (const f of state.folders) {
-      const row = document.createElement('div');
-      const navKey = 'folder:' + f.id;
-      row.className = 'sb-folder-row' + (state.nav === navKey ? ' is-active' : '');
-      row.innerHTML = `
-        <button type="button" class="sb-folder-btn">
-          <span>${esc(f.icon || '📁')}</span>
-          <span class="sb-folder-name">${esc(f.name)}</span>
-          <span class="sb-cnt">${docCounts.get(f.id) || 0}</span>
-        </button>
-        <div class="sb-folder-ops">
-          <button type="button" class="sb-mini-op" data-fop="rename" title="重命名">✎</button>
-          ${f.id !== 'inbox' ? `<button type="button" class="sb-mini-op" data-fop="delete" title="删除">✕</button>` : ''}
-        </div>
-      `;
-      row.querySelector('.sb-folder-btn').onclick = () => {
-        state.filterTag = '';
-        switchNav(navKey);
-        closeMobileBrowseIfOpen();
-      };
-      row.querySelector('[data-fop="rename"]').onclick = async e => {
-        e.stopPropagation();
-        const nextName = prompt('重命名文件夹：', f.name);
-        if (!nextName || !nextName.trim()) return;
-        const d = await api('./api/folders', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action: 'rename', id: f.id, name: nextName.trim() }),
-        });
-        state.folders = d.folders;
-        renderAll();
-      };
-      const delBtn = row.querySelector('[data-fop="delete"]');
-      if (delBtn) {
-        delBtn.onclick = async e => {
-          e.stopPropagation();
-          if (!confirm(`确定删除文件夹「${f.name}」吗？（其中文稿将自动移回「收件箱」）`)) return;
-          const d = await api('./api/folders', {
-            method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ action: 'delete', id: f.id }),
-          });
-          state.folders = d.folders;
-          if (state.nav === navKey) state.nav = 'docs';
-          await reloadDataSilently();
-        };
-      }
-      listEl.appendChild(row);
-    }
-
-    const sel = $('docFolderSelect');
-    if (sel) {
-      const curVal = sel.value;
-      sel.innerHTML = state.folders.map(f => `<option value="${esc(f.id)}">${esc(f.icon || '📁')} ${esc(f.name)}</option>`).join('');
-      if (curVal) sel.value = curVal;
-    }
   }
 
   function renderTagTree(activeNotes) {
     const DEFAULT_ROOT_LIMIT = 10;
     const DEFAULT_SUB_LIMIT = 12;
     const rootCounts = new Map();
-    const subMap = new Map(); // root -> Map(fullTag -> count)
+    const subMap = new Map();
 
     for (const n of activeNotes) {
       for (const raw of (n.tags || [])) {
@@ -463,7 +363,7 @@ window.JingJiApp = (() => {
     treeEl.innerHTML = '';
 
     if (!totalTagCount) {
-      treeEl.innerHTML = '<div class="muted" style="padding:.3em .6em;font-size:.85em">在正文输入 #标签 自动归类</div>';
+      treeEl.innerHTML = '<div class="muted" style="padding:.3em .6em;font-size:.85em">正文输入 #标签 自动归集</div>';
       return;
     }
 
@@ -481,7 +381,6 @@ window.JingJiApp = (() => {
     const needFoldRoots = !q && !state.showAllRootTags && filteredRoots.length > DEFAULT_ROOT_LIMIT;
     let visibleRoots = needFoldRoots ? filteredRoots.slice(0, DEFAULT_ROOT_LIMIT) : filteredRoots;
 
-    // 若当前选中的标签排在 Top 10 之外，折叠状态下也始终保留展示当前激活项
     if (needFoldRoots && state.filterTag) {
       const activeRootName = state.filterTag.split('/')[0];
       if (!visibleRoots.some(x => x.root === activeRootName)) {
@@ -522,12 +421,10 @@ window.JingJiApp = (() => {
       rootBtn.className = 'sb-tag-item';
       rootBtn.innerHTML = `<span>#${esc(root)}</span><span class="sb-cnt">${cnt}</span>`;
       rootBtn.onclick = () => {
-        if (state.filterTag === root) {
-          state.filterTag = '';
-        } else {
+        if (state.filterTag === root) state.filterTag = '';
+        else {
           state.filterTag = root;
           if (hasSubs) state.expandedTagRoots.add(root);
-          if (!isStreamMode()) state.nav = 'all';
         }
         closeMobileBrowseIfOpen();
         renderAll();
@@ -548,7 +445,6 @@ window.JingJiApp = (() => {
           subBtn.innerHTML = `<span>└ ${esc(subLabel)}</span><span class="sb-cnt">${scnt}</span>`;
           subBtn.onclick = () => {
             state.filterTag = state.filterTag === full ? '' : full;
-            if (state.filterTag && !isStreamMode()) state.nav = 'all';
             closeMobileBrowseIfOpen();
             renderAll();
           };
@@ -589,30 +485,22 @@ window.JingJiApp = (() => {
     treeEl.appendChild(frag);
   }
 
-  /* ══════════════════════ 视图路由与万级笔记分页渲染 ══════════════════════ */
-  function isStreamMode() {
-    if (state.filterTag) return true;
-    return ['memos', 'all', 'pinned', 'review', 'trash'].includes(state.nav);
-  }
-
-  async function switchNav(navKey) {
-    if (dirtyDocPayload) await flushActiveDocSave();
-    if (state.zenMode && !navKey.startsWith('folder:') && navKey !== 'docs') toggleZenMode();
+  /* ══════════════════════ 笔记流渲染与分页 ══════════════════════ */
+  function switchNav(navKey) {
     state.nav = navKey;
     if (navKey === 'review') shuffleReviewNotes();
-    document.documentElement.removeAttribute('data-mobile-doc');
     renderAll();
   }
 
   function closeMobileBrowseIfOpen() {
     if (document.documentElement.getAttribute('data-mobile-tab') === 'browse') {
-      document.documentElement.setAttribute('data-mobile-tab', isStreamMode() ? 'memos' : 'docs');
+      document.documentElement.setAttribute('data-mobile-tab', state.nav === 'review' ? 'review' : 'all');
       syncMobileTabHighlight();
     }
   }
 
   function syncMobileTabHighlight() {
-    const cur = document.documentElement.getAttribute('data-mobile-tab') || 'memos';
+    const cur = document.documentElement.getAttribute('data-mobile-tab') || 'all';
     document.querySelectorAll('#mobileTabbar .mtab[data-mtab]').forEach(b => {
       b.classList.toggle('is-active', b.dataset.mtab === cur);
     });
@@ -631,44 +519,32 @@ window.JingJiApp = (() => {
 
   function renderAll() {
     renderSidebar();
-    const streamMode = isStreamMode();
-    $('streamWorkspace').hidden = !streamMode;
-    $('streamTopbar').hidden = !streamMode;
-    $('docWorkspace').hidden = streamMode;
-
-    if (streamMode) {
-      renderStreamHeader();
-      renderStreamList({ resetScroll: true });
-    } else {
-      renderDocList();
-      if (!state.activeDocId || !state.notes.some(x => x.id === state.activeDocId && !x.trashed)) {
-        const candidates = getFilteredDocs();
-        if (candidates.length) openDocInEditor(candidates[0].id, { preserveMobilePane: true, mobileKeepList: true });
-        else {
-          state.activeDocId = '';
-          $('docEmptyState').hidden = false;
-          $('docActiveWrap').hidden = true;
-        }
-      }
-    }
+    renderStreamHeader();
+    renderStreamList({ resetScroll: true });
   }
 
   function renderStreamHeader() {
-    const titles = {
-      memos: '⚡ 速记流',
-      all: '🌐 全部笔记',
-      pinned: '📌 已置顶',
-      review: '🎲 随机漫步',
-      trash: '🗑 回收站（保留30天）',
-    };
-    $('currentViewTitle').textContent = titles[state.nav] || '⚡ 速记流';
-
+    const activeTotal = state.notes.reduce((acc, n) => acc + (n.trashed ? 0 : 1), 0);
+    const metaEl = $('zenHeaderMeta');
     const chip = $('activeFilterChip');
-    chip.hidden = !state.filterTag;
-    if (state.filterTag) $('activeFilterText').textContent = '#' + state.filterTag;
+
+    if (state.filterTag) {
+      metaEl.hidden = true;
+      chip.hidden = false;
+      $('activeFilterText').textContent = '#' + state.filterTag;
+    } else if (state.nav !== 'all') {
+      const navLabels = { pinned: '置顶', review: '漫步', trash: '废纸篓（保留30天）' };
+      metaEl.hidden = true;
+      chip.hidden = false;
+      $('activeFilterText').textContent = navLabels[state.nav] || '';
+    } else {
+      chip.hidden = true;
+      metaEl.hidden = false;
+      metaEl.textContent = fmtPoeticToday(activeTotal);
+    }
 
     $('quickComposerCard').hidden = (state.nav === 'trash' || state.nav === 'review');
-    $('reviewBar').hidden = state.nav !== 'review';
+    $('reviewBar').hidden = state.nav !== 'review' || !!state.filterTag;
   }
 
   function shuffleReviewNotes() {
@@ -686,21 +562,18 @@ window.JingJiApp = (() => {
     state.reviewSeedIds = picked;
   }
 
-  function buildSingleStreamCard(n, q, folderMap) {
+  function buildSingleStreamCard(n, q) {
     const card = document.createElement('article');
     card.className = 'memo-card';
     card.dataset.id = n.id;
 
-    const isDoc = n.kind === 'doc';
-    const folderObj = isDoc ? folderMap.get(n.folder || 'inbox') : null;
-
     if (state.editingMemoId === n.id) {
       card.innerHTML = `
-        <div class="memo-head"><span>✏️ 正在编辑速记</span></div>
+        <div class="memo-head"><span>修订字句</span></div>
         <div class="inline-edit-mount"></div>
-        <div style="display:flex;justify-content:flex-end;gap:.5em;margin-top:.65em">
+        <div style="display:flex;justify-content:flex-end;gap:.55em;margin-top:.7em">
           <button type="button" class="btn ghost tiny" data-act="cancel-edit">取消</button>
-          <button type="button" class="btn tiny" data-act="save-edit">保存 (Ctrl+Enter)</button>
+          <button type="button" class="btn tiny" data-act="save-edit">保存</button>
         </div>
       `;
       setTimeout(() => {
@@ -725,13 +598,10 @@ window.JingJiApp = (() => {
     }
 
     const opsHtml = n.trashed
-      ? `<button type="button" class="memo-op-btn" data-act="restore">↩ 恢复</button>
-         <button type="button" class="memo-op-btn danger-hover" data-act="purge">✕ 彻底删除</button>`
-      : `<button type="button" class="memo-op-btn" data-act="pin">${n.pinned ? '📌 已置顶' : '置顶'}</button>
-         ${isDoc
-           ? `<button type="button" class="memo-op-btn" data-act="open-doc">打开编辑 ↗</button>`
-           : `<button type="button" class="memo-op-btn" data-act="edit">编辑</button>
-              <button type="button" class="memo-op-btn" data-act="to-doc">转长文</button>`}
+      ? `<button type="button" class="memo-op-btn" data-act="restore">恢复</button>
+         <button type="button" class="memo-op-btn danger-hover" data-act="purge">抹除</button>`
+      : `<button type="button" class="memo-op-btn" data-act="pin">${n.pinned ? '取消置顶' : '置顶'}</button>
+         <button type="button" class="memo-op-btn" data-act="edit">编辑</button>
          <button type="button" class="memo-op-btn" data-act="share-card">卡片</button>
          <button type="button" class="memo-op-btn" data-act="copy">复制</button>
          <button type="button" class="memo-op-btn danger-hover" data-act="trash">删除</button>`;
@@ -748,10 +618,10 @@ window.JingJiApp = (() => {
       const cells = parsed.images.map((im, idx) => {
         const dataAsset = im.asset ? ` data-asset="${esc(im.asset)}"` : '';
         const ocrBtn = (canOcr && im.asset)
-          ? `<button type="button" class="jj-fig-ocr" data-asset="${esc(im.asset)}" title="离线提取图中文字">🔍 识字</button>`
+          ? `<button type="button" class="jj-fig-ocr" data-asset="${esc(im.asset)}" title="提取图中文字">识字</button>`
           : '';
         return (
-          `<div class="memo-img-cell" data-img-idx="${idx}" title="点击查看完整原图">` +
+          `<div class="memo-img-cell" data-img-idx="${idx}" title="点击查看原图">` +
           `<img src="${esc(im.src)}" alt="${esc(im.alt)}" loading="lazy"${dataAsset}/>` +
           ocrBtn +
           `</div>`
@@ -760,7 +630,6 @@ window.JingJiApp = (() => {
       imgGridHtml = `<div class="memo-img-grid" data-count="${parsed.images.length}">${cells}</div>`;
     }
 
-    // 对于未写在正文行内的显式标签（如同步自静读的 #静读/书名 或含空格标签），在卡片底部优雅渲染标签胶囊
     const extraTags = (n.tags || []).filter(t => {
       if (!t) return false;
       if (/\s/.test(t)) return true;
@@ -774,12 +643,11 @@ window.JingJiApp = (() => {
       <div class="memo-head">
         <div class="memo-meta-left">
           <span>${esc(fmtRelTime(n.ct || n.mt))}</span>
-          ${n.pinned ? '<span class="memo-kind-pill">📌 置顶</span>' : ''}
-          ${isDoc ? `<span class="memo-kind-pill">${esc((folderObj?.icon || '📄') + ' ' + (folderObj?.name || '文稿'))}</span>` : ''}
+          ${n.pinned ? '<span class="memo-pin-mark"><span class="memo-pin-dot"></span>置顶</span>' : ''}
         </div>
         <div class="memo-ops">${opsHtml}</div>
       </div>
-      ${isDoc && n.title ? `<h3 class="memo-doc-title" data-act="open-doc">${esc(n.title)}</h3>` : ''}
+      ${n.title ? `<h3 class="memo-doc-title">${esc(n.title)}</h3>` : ''}
       ${parsed.bodyHtml ? `
         <div class="memo-body-wrap">
           <div class="jj-prose memo-body${isCollapsed ? ' is-collapsed' : ''}">${parsed.bodyHtml}</div>
@@ -795,7 +663,7 @@ window.JingJiApp = (() => {
       ${extraTagsHtml}
     `;
 
-    if (!isDoc && !n.trashed) {
+    if (!n.trashed) {
       card.querySelector('.memo-body')?.addEventListener('dblclick', () => {
         state.editingMemoId = n.id;
         renderStreamList({ resetScroll: false });
@@ -804,7 +672,6 @@ window.JingJiApp = (() => {
     return card;
   }
 
-  // 根据真实 DOM 高度精准校准折叠状态（字号放大/缩小时同样准确无误）
   function syncCardCollapseDOM(card) {
     if (state.searchQuery.trim()) return;
     const bodyEl = card.querySelector('.memo-body');
@@ -823,7 +690,6 @@ window.JingJiApp = (() => {
       return;
     }
 
-    // 临时测量自然高度 vs 7.2 行阈值
     bodyEl.classList.add('is-collapsed');
     const overflows = bodyEl.scrollHeight > bodyEl.clientHeight + 20;
     if (overflows) {
@@ -856,10 +722,7 @@ window.JingJiApp = (() => {
     } else {
       items = state.notes.filter(n => {
         if (n.trashed) return false;
-        if (!state.filterTag) {
-          if (state.nav === 'memos' && n.kind === 'doc') return false;
-          if (state.nav === 'pinned' && !n.pinned) return false;
-        }
+        if (!state.filterTag && state.nav === 'pinned' && !n.pinned) return false;
         return matchesNoteFilter(n, qLower);
       });
     }
@@ -873,7 +736,7 @@ window.JingJiApp = (() => {
 
     if (!items.length) {
       sentinel.hidden = true;
-      listEl.innerHTML = `<div class="muted" style="text-align:center;padding:3em 1em">暂无匹配的记录</div>`;
+      listEl.innerHTML = `<div class="muted" style="text-align:center;padding:3.5em 1em;letter-spacing:.06em">空山无迹，未见相合字句</div>`;
       return;
     }
 
@@ -888,13 +751,12 @@ window.JingJiApp = (() => {
       return;
     }
     const end = Math.min(items.length, start + batchSize);
-    const folderMap = new Map(state.folders.map(f => [f.id, f]));
     const q = state.searchQuery.trim();
     const frag = document.createDocumentFragment();
 
     const newCards = [];
     for (let i = start; i < end; i++) {
-      const c = buildSingleStreamCard(items[i], q, folderMap);
+      const c = buildSingleStreamCard(items[i], q);
       newCards.push(c);
       frag.appendChild(c);
     }
@@ -905,14 +767,13 @@ window.JingJiApp = (() => {
     const sentinel = $('streamLoadSentinel');
     if (end < items.length) {
       sentinel.hidden = false;
-      sentinel.textContent = `已加载 ${end} / ${items.length} 条 · 下滑继续加载…`;
+      sentinel.textContent = `已展 ${end} / ${items.length} 则`;
     } else {
       sentinel.hidden = true;
     }
     setTimeout(() => window.JingJiCloud?.hydrateVisibleImages?.(), 40);
   }
 
-  // 事件委托处理整个卡片流的点击交互（极大降低 7,000+ 卡片的内存开销）
   function bindStreamDelegation() {
     $('memoStreamList').addEventListener('click', async e => {
       const card = e.target.closest('.memo-card');
@@ -925,7 +786,7 @@ window.JingJiApp = (() => {
       if (copyCodeBtn) {
         const codeTxt = copyCodeBtn.closest('.jj-code-wrap')?.querySelector('code')?.textContent || '';
         await navigator.clipboard.writeText(codeTxt);
-        copyCodeBtn.textContent = '✓ 已复制';
+        copyCodeBtn.textContent = '已复制';
         setTimeout(() => { copyCodeBtn.textContent = '复制代码'; }, 1200);
         return;
       }
@@ -934,20 +795,20 @@ window.JingJiApp = (() => {
       if (ocrBtn) {
         e.stopPropagation();
         ocrBtn.disabled = true;
-        ocrBtn.textContent = '识别中…';
+        ocrBtn.textContent = '识别中';
         try {
           const txt = await ocrImageAsset(ocrBtn.dataset.asset);
           if (txt) {
             await navigator.clipboard.writeText(txt);
-            window.JingJiToast?.show?.('✓ 已提取图中文字并复制到剪贴板！');
-            ocrBtn.textContent = '✓ 已复制文字';
+            window.JingJiToast?.show?.('已提取图中文字并复制');
+            ocrBtn.textContent = '已复制';
           } else {
             ocrBtn.textContent = '无文字';
           }
         } catch (err) {
           alert('OCR 失败：' + (err.message || err));
         } finally {
-          setTimeout(() => { ocrBtn.disabled = false; ocrBtn.textContent = '🔍 识字'; }, 1800);
+          setTimeout(() => { ocrBtn.disabled = false; ocrBtn.textContent = '识字'; }, 1600);
         }
         return;
       }
@@ -959,9 +820,6 @@ window.JingJiApp = (() => {
         renderAll();
         return;
       }
-
-      const wiki = e.target.closest('.jj-wikilink');
-      if (wiki) { openByTitle(wiki.dataset.wikilink); return; }
 
       const imgCell = e.target.closest('.memo-img-cell');
       if (imgCell) {
@@ -1004,22 +862,8 @@ window.JingJiApp = (() => {
       } else if (act === 'edit') {
         state.editingMemoId = n.id;
         renderStreamList({ resetScroll: false });
-      } else if (act === 'open-doc') {
-        state.filterTag = ''; state.filterDate = ''; state.nav = 'docs';
-        renderAll();
-        await openDocInEditor(n.id);
-      } else if (act === 'to-doc') {
-        const firstLine = (n.content || '').trim().split('\n')[0]?.replace(/^[#\-*>\s]+/, '').slice(0, 36) || '速记整理';
-        const d = await api('./api/note', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ id: n.id, kind: 'doc', title: firstLine, folder: 'inbox' }),
-        });
-        replaceNoteInState(d.note);
-        state.nav = 'docs';
-        renderAll();
-        await openDocInEditor(n.id);
       } else if (act === 'copy') {
-        await navigator.clipboard.writeText((n.title ? `# ${n.title}\n\n` : '') + (n.content || ''));
+        await navigator.clipboard.writeText((n.title ? `${n.title}\n\n` : '') + (n.content || ''));
         actEl.textContent = '已复制';
         setTimeout(() => { actEl.textContent = '复制'; }, 1000);
       } else if (act === 'trash') {
@@ -1027,13 +871,15 @@ window.JingJiApp = (() => {
         replaceNoteInState(d.note);
         card.remove();
         renderSidebar();
+        renderStreamHeader();
       } else if (act === 'restore') {
         const d = await api(`./api/note/${encodeURIComponent(n.id)}/restore`, { method: 'POST', body: '{}' });
         replaceNoteInState(d.note);
         card.remove();
         renderSidebar();
+        renderStreamHeader();
       } else if (act === 'purge') {
-        if (!confirm('彻底删除后将同步在云端抹除此条记录且无法恢复，确定删除吗？')) return;
+        if (!confirm('彻底抹除后将同步从云端删除且不可恢复，确定吗？')) return;
         await api(`./api/note/${encodeURIComponent(n.id)}/purge`, { method: 'POST', body: '{}' });
         state.notes = state.notes.filter(x => x.id !== n.id);
         card.remove();
@@ -1051,6 +897,12 @@ window.JingJiApp = (() => {
 
   function sortNotesInMemory() {
     state.notes.sort((a, b) => (Number(!!b.pinned) - Number(!!a.pinned)) || ((b.ct || b.mt) - (a.ct || a.mt)));
+  }
+
+  function replaceNoteInState(note) {
+    const idx = state.notes.findIndex(x => x.id === note.id);
+    if (idx >= 0) state.notes[idx] = note;
+    else state.notes.unshift(note);
   }
 
   async function saveMemoInlineEdit(nid, md) {
@@ -1083,264 +935,7 @@ window.JingJiApp = (() => {
     }
   }
 
-  /* ══════════════════════ 文稿库与长文工作台 ══════════════════════ */
-  function getFilteredDocs() {
-    const folderFilter = state.nav.startsWith('folder:') ? state.nav.slice(7) : '';
-    const q = state.docSearchQuery.trim().toLowerCase();
-    const list = state.notes.filter(n => {
-      if (n.trashed || n.kind !== 'doc') return false;
-      if (folderFilter && (n.folder || 'inbox') !== folderFilter) return false;
-      if (q) {
-        const hay = `${n.title || ''}\n${n.content || ''}\n${(n.tags || []).join(' ')}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
-
-    list.sort((a, b) => {
-      if (!!b.pinned !== !!a.pinned) return Number(!!b.pinned) - Number(!!a.pinned);
-      if (state.docSort === 'ct') return (b.ct || 0) - (a.ct || 0);
-      if (state.docSort === 'title') return (a.title || '').localeCompare(b.title || '', 'zh-CN');
-      return (b.mt || 0) - (a.mt || 0);
-    });
-    return list;
-  }
-
-  function renderDocList() {
-    const folderId = state.nav.startsWith('folder:') ? state.nav.slice(7) : '';
-    const fObj = folderId ? state.folders.find(x => x.id === folderId) : null;
-    $('docListHeading').textContent = fObj ? `${fObj.icon || '📁'} ${fObj.name}` : '📄 全部文稿';
-
-    const docs = getFilteredDocs();
-    const container = $('docCardsList');
-    container.innerHTML = '';
-
-    if (!docs.length) {
-      container.innerHTML = `<div class="muted" style="text-align:center;padding:2.4em 1em;font-size:.9em">该目录下暂无文稿</div>`;
-      return;
-    }
-
-    const frag = document.createDocumentFragment();
-    for (const d of docs.slice(0, 300)) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'doc-item-card' + (d.id === state.activeDocId ? ' is-active' : '');
-      const tagStr = (d.tags || []).slice(0, 3).map(t => `#${t}`).join(' ');
-      btn.innerHTML = `
-        <div class="dic-title">${d.pinned ? '📌 ' : ''}${esc(d.title || '无标题文稿')}</div>
-        <div class="dic-excerpt">${esc(d.excerpt || '空白文稿…')}</div>
-        <div class="dic-meta">
-          <span>${esc(fmtRelTime(d.mt))}</span>
-          <span>· ${d.charCount || (d.content || '').length} 字</span>
-          ${tagStr ? `<span style="color:var(--accent)">${esc(tagStr)}</span>` : ''}
-        </div>
-      `;
-      btn.onclick = () => openDocInEditor(d.id);
-      frag.appendChild(btn);
-    }
-    container.appendChild(frag);
-  }
-
-  async function openDocInEditor(nid, opts = {}) {
-    if (dirtyDocPayload && dirtyDocPayload.id !== nid) await flushActiveDocSave();
-    const d = await api(`./api/note/${encodeURIComponent(nid)}`);
-    const note = d.note;
-    replaceNoteInState(note);
-    state.activeDocId = note.id;
-    state.activeDocBacklinks = d.backlinks || [];
-
-    $('docEmptyState').hidden = true;
-    $('docActiveWrap').hidden = false;
-    $('docTitleInput').value = note.title || '';
-    $('docFolderSelect').value = note.folder || 'inbox';
-    $('btnToggleDocPin').textContent = note.pinned ? '📌 已置顶' : '📌 置顶';
-    $('docSaveIndicator').textContent = '已保存';
-
-    docEditor.setMarkdown(note.content || '', { silent: true });
-    renderActiveDocTags(note);
-    renderActiveDocOutline(note.content || '');
-    renderActiveDocFooter(note, state.activeDocBacklinks);
-    renderDocList();
-
-    if (!opts.mobileKeepList) document.documentElement.setAttribute('data-mobile-doc', 'open');
-    setTimeout(() => window.JingJiCloud?.hydrateVisibleImages?.(), 60);
-  }
-
-  function renderActiveDocTags(note) {
-    const wrap = $('docTagPills');
-    wrap.innerHTML = '';
-    for (const t of (note.tags || [])) {
-      const span = document.createElement('span');
-      span.className = 'doc-tag-pill';
-      span.innerHTML = `#${esc(t)} <button type="button" title="移除标签">✕</button>`;
-      span.querySelector('button').onclick = async () => {
-        const cur = state.notes.find(x => x.id === state.activeDocId);
-        if (!cur) return;
-        const res = await api('./api/note', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ id: cur.id, tags: (cur.tags || []).filter(x => x !== t) }),
-        });
-        replaceNoteInState(res.note);
-        renderActiveDocTags(res.note);
-        renderSidebar();
-        renderDocList();
-      };
-      wrap.appendChild(span);
-    }
-  }
-
-  function renderActiveDocOutline(md) {
-    const box = $('docOutlineBox');
-    const heads = window.JingJiMarkdown.extractHeadings(md);
-    if (!heads.length) {
-      box.innerHTML = '<div class="muted">正文中输入 # / ## 标题后将在此生成章节目录</div>';
-      return;
-    }
-    box.innerHTML = heads.map(h =>
-      `<button type="button" class="outline-item" style="padding-left:${(h.level - 1) * 1.1}em">${esc(h.text)}</button>`
-    ).join('');
-    box.querySelectorAll('.outline-item').forEach((btn, idx) => {
-      btn.onclick = () => {
-        docEditor.richEl.querySelectorAll('h1, h2, h3')[idx]?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      };
-    });
-  }
-
-  function renderActiveDocFooter(note, backlinks) {
-    const chars = (note.content || '').replace(/\s+/g, '').length;
-    const readMin = Math.max(1, Math.round(chars / 420));
-    $('docMetaStats').textContent = `全文 ${chars} 字（约 ${readMin} 分钟阅读） · 创建于 ${fmtRelTime(note.ct)} · 修改于 ${fmtRelTime(note.mt)}`;
-
-    const blBox = $('docBacklinksBox');
-    const blList = $('docBacklinksList');
-    if (!backlinks || !backlinks.length) { blBox.hidden = true; return; }
-    blBox.hidden = false;
-    blList.innerHTML = '';
-    for (const b of backlinks) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'bl-item';
-      btn.innerHTML = `<div><b>${b.kind === 'doc' ? '📄 ' : '⚡ '}${esc(b.title)}</b></div><div class="muted" style="font-size:.86em;margin-top:2px">${esc(b.excerpt)}</div>`;
-      btn.onclick = () => {
-        if (b.kind === 'doc') openDocInEditor(b.id);
-        else {
-          state.nav = 'memos';
-          state.searchQuery = b.excerpt.slice(0, 14);
-          $('globalSearchInput').value = state.searchQuery;
-          renderAll();
-        }
-      };
-      blList.appendChild(btn);
-    }
-  }
-
-  function scheduleActiveDocSave() {
-    if (!state.activeDocId) return;
-    const title = $('docTitleInput').value;
-    const content = docEditor.getMarkdown();
-    const folder = $('docFolderSelect').value || 'inbox';
-    dirtyDocPayload = { id: state.activeDocId, title, content, folder, kind: 'doc' };
-    $('docSaveIndicator').textContent = '正在保存…';
-    renderActiveDocOutline(content);
-    clearTimeout(docSaveTimer);
-    docSaveTimer = setTimeout(() => flushActiveDocSave(), 650);
-  }
-
-  async function flushActiveDocSave() {
-    clearTimeout(docSaveTimer);
-    if (!dirtyDocPayload) return;
-    const payload = dirtyDocPayload;
-    dirtyDocPayload = null;
-    try {
-      const res = await api('./api/note', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      replaceNoteInState(res.note);
-      if (state.activeDocId === res.note.id) {
-        $('docSaveIndicator').textContent = state.isLocal ? '已保存 · 本地 .md 已同步' : '已保存';
-        renderActiveDocTags(res.note);
-        renderActiveDocFooter(res.note, res.backlinks || []);
-      }
-      renderSidebar();
-      renderDocList();
-    } catch {
-      $('docSaveIndicator').textContent = '⚠ 待重连保存';
-      dirtyDocPayload = payload;
-    }
-  }
-
-  async function createNewDoc(initialContent = '', initialTitle = '') {
-    if (dirtyDocPayload) await flushActiveDocSave();
-    const folder = state.nav.startsWith('folder:') ? state.nav.slice(7) : 'inbox';
-    const d = await api('./api/note', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ kind: 'doc', title: initialTitle, content: initialContent, folder }),
-    });
-    state.notes.unshift(d.note);
-    state.filterTag = ''; state.filterDate = '';
-    if (isStreamMode()) state.nav = 'docs';
-    document.documentElement.setAttribute('data-mobile-tab', 'docs');
-    syncMobileTabHighlight();
-    renderAll();
-    await openDocInEditor(d.note.id);
-    setTimeout(() => $('docTitleInput').focus(), 60);
-  }
-
-  function replaceNoteInState(note) {
-    const idx = state.notes.findIndex(x => x.id === note.id);
-    if (idx >= 0) state.notes[idx] = note;
-    else state.notes.unshift(note);
-  }
-
-  async function openByTitle(title) {
-    const t = String(title || '').trim();
-    if (!t) return;
-    const found = state.notes.find(n => !n.trashed && n.kind === 'doc' && (n.title || '').trim() === t);
-    if (found) {
-      state.filterTag = ''; state.filterDate = ''; state.nav = 'docs';
-      renderAll();
-      await openDocInEditor(found.id);
-    } else if (confirm(`尚未找到标题为「${t}」的文稿，是否立即新建该篇文稿？`)) {
-      await createNewDoc('', t);
-    }
-  }
-
-  async function openHistoryModal() {
-    if (!state.activeDocId) return;
-    const modal = $('historyModal');
-    const body = $('historyModalBody');
-    modal.hidden = false;
-    body.innerHTML = '<div class="muted">正在读取历史快照…</div>';
-    const d = await api(`./api/note/${encodeURIComponent(state.activeDocId)}/history`);
-    const items = d.items || [];
-    if (!items.length) {
-      body.innerHTML = '<div class="muted" style="padding:1.2em 0">当前文稿暂无历史修改快照（每次较大幅度修改将自动留档）</div>';
-      return;
-    }
-    body.innerHTML = items.map(it => `
-      <div class="cloud-card" style="margin-bottom:.7em">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:.6em">
-          <b>${esc(fmtRelTime(it.mt))} · ${it.charCount || 0} 字</b>
-          <button type="button" class="btn tiny" data-vid="${esc(it.versionId)}">恢复此版本</button>
-        </div>
-        <pre style="white-space:pre-wrap;font-size:.86em;max-height:140px;overflow-y:auto;margin:.6em 0 0;color:var(--muted)">${esc(it.content || '')}</pre>
-      </div>
-    `).join('');
-    body.querySelectorAll('[data-vid]').forEach(btn => {
-      btn.onclick = async () => {
-        if (!confirm('确定恢复到该历史版本吗？（当前正文也会自动留存一份快照）')) return;
-        const res = await api(`./api/note/${encodeURIComponent(state.activeDocId)}/restore-version`, {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ versionId: btn.dataset.vid }),
-        });
-        replaceNoteInState(res.note);
-        modal.hidden = true;
-        await openDocInEditor(res.note.id, { preserveMobilePane: true });
-      };
-    });
-  }
-
+  /* ══════════════════════ 原图灯箱画廊 ══════════════════════ */
   function renderLightboxView() {
     const lb = $('imgLightbox');
     const imgEl = $('imgLightboxTarget');
@@ -1350,14 +945,13 @@ window.JingJiApp = (() => {
     lightboxState.index = idx;
 
     imgEl.onload = () => {
-      // 超长截图（高宽比 > 2.2）自动开启原尺寸纵向阅读模式，避免缩成一条看不清
       if (imgEl.naturalHeight > imgEl.naturalWidth * 2.2 && !lightboxState._manualZoom) {
         lightboxState.actualSize = true;
         syncLightboxZoomUI();
       }
     };
     imgEl.src = list[idx];
-    $('lightboxCounter').textContent = list.length > 1 ? `${idx + 1} / ${list.length}` : '原图查看';
+    $('lightboxCounter').textContent = list.length > 1 ? `${idx + 1} / ${list.length}` : '原图';
     $('btnLightboxPrev').hidden = list.length <= 1;
     $('btnLightboxNext').hidden = list.length <= 1;
     syncLightboxZoomUI();
@@ -1366,7 +960,7 @@ window.JingJiApp = (() => {
 
   function syncLightboxZoomUI() {
     $('imgLightbox').classList.toggle('is-actual', !!lightboxState.actualSize);
-    $('btnLightboxZoom').textContent = lightboxState.actualSize ? '🗗 适应窗口' : '🔍 1:1 原尺寸';
+    $('btnLightboxZoom').textContent = lightboxState.actualSize ? '适应窗口' : '1:1 原尺寸';
   }
 
   function openLightbox(imagesOrSrc, startIdx = 0) {
@@ -1377,7 +971,7 @@ window.JingJiApp = (() => {
     renderLightboxView();
   }
 
-  /* ══════════════════════ UI 事件绑定 ══════════════════════ */
+  /* ══════════════════════ 事件初始化 ══════════════════════ */
   function initUIEvents() {
     let initialDraft = '';
     try { initialDraft = localStorage.getItem(QUICK_DRAFT_KEY) || ''; } catch { }
@@ -1385,7 +979,7 @@ window.JingJiApp = (() => {
       mount: $('quickEditorMount'),
       compact: true,
       initialMarkdown: initialDraft,
-      placeholder: '此刻在想什么？输入 / 呼出指令菜单，支持 #多级/标签、Ctrl+V 直接粘贴截图…',
+      placeholder: '心有所感，随起随记…',
       onUploadImage: uploadImageFile,
       onOcrImage: ocrImageAsset,
       getSuggestions: getEditorSuggestions,
@@ -1393,59 +987,32 @@ window.JingJiApp = (() => {
       onSubmit: () => submitNewMemo(),
     });
 
-    docEditor = new window.JingJiEditor({
-      mount: $('docEditorMount'),
-      compact: false,
-      placeholder: '开始写作… 行首输入 / 呼出菜单，# 变标题，⊞ 插入表格，Ctrl+V 贴图识字，Ctrl+/ 切源码',
-      onUploadImage: uploadImageFile,
-      onOcrImage: ocrImageAsset,
-      getSuggestions: getEditorSuggestions,
-      onChange: () => scheduleActiveDocSave(),
-    });
-
     bindStreamDelegation();
 
     $('btnSubmitMemo').onclick = () => submitNewMemo();
-    $('btnPromoteDraftToDoc').onclick = async () => {
-      const md = quickEditor.getMarkdown().trim();
-      quickEditor.clear();
-      try { localStorage.removeItem(QUICK_DRAFT_KEY); } catch { }
-      await createNewDoc(md, '');
+    $('btnBrandHome').onclick = () => {
+      state.filterTag = '';
+      switchNav('all');
+      closeMobileBrowseIfOpen();
     };
 
     document.querySelectorAll('#primaryNav .sb-item').forEach(btn => {
       btn.onclick = () => {
-        state.filterTag = ''; state.filterDate = '';
+        state.filterTag = '';
         switchNav(btn.dataset.nav);
         closeMobileBrowseIfOpen();
       };
     });
 
-    $('btnNewDoc').onclick = () => createNewDoc();
-    $('btnCreateDocInPane').onclick = () => createNewDoc();
-    $('btnJumpQuick').onclick = () => {
-      state.filterTag = ''; state.filterDate = '';
-      switchNav('memos');
-      setTimeout(() => quickEditor.focus(), 50);
-    };
-
     $('btnToggleNight').onclick = () => toggleDayNight();
     $('btnMobileNightTop').onclick = () => toggleDayNight();
-    $('btnToggleZen').onclick = () => toggleZenMode();
     if ($('btnToggleSidebar')) $('btnToggleSidebar').onclick = () => toggleSidebarCollapse();
 
-    $('btnAddFolder').onclick = async () => {
-      const name = prompt('新建文稿文件夹名称：');
-      if (!name || !name.trim()) return;
-      const d = await api('./api/folders', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'create', name: name.trim(), icon: '📁' }),
-      });
-      state.folders = d.folders;
+    $('btnClearFilter').onclick = () => {
+      state.filterTag = '';
+      if (state.nav !== 'all') state.nav = 'all';
       renderAll();
     };
-
-    $('btnClearFilter').onclick = () => { state.filterTag = ''; renderAll(); };
     $('btnShuffleReview').onclick = () => { shuffleReviewNotes(); renderStreamList({ resetScroll: true }); };
 
     $('btnToggleTagSec').onclick = () => {
@@ -1467,106 +1034,6 @@ window.JingJiApp = (() => {
       clearTimeout(searchDebounceTimer);
       searchDebounceTimer = setTimeout(() => renderStreamList({ resetScroll: true }), 120);
     });
-    $('docSearchInput').addEventListener('input', e => {
-      state.docSearchQuery = e.target.value;
-      renderDocList();
-    });
-    $('docSortSelect').addEventListener('change', e => {
-      state.docSort = e.target.value;
-      renderDocList();
-    });
-
-    $('docTitleInput').addEventListener('input', () => scheduleActiveDocSave());
-    $('docTitleInput').addEventListener('keydown', e => {
-      if (e.key === 'Enter') { e.preventDefault(); docEditor.focus(); }
-    });
-    $('docFolderSelect').addEventListener('change', () => {
-      scheduleActiveDocSave();
-      flushActiveDocSave();
-    });
-
-    $('docAddTagInput').addEventListener('keydown', async e => {
-      if (e.key === 'Enter' && !e.isComposing) {
-        e.preventDefault();
-        const val = e.target.value.trim().replace(/^#+/, '').replace(/^\/+|\/+$/g, '');
-        if (!val || !state.activeDocId) return;
-        e.target.value = '';
-        const cur = state.notes.find(x => x.id === state.activeDocId);
-        const res = await api('./api/note', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ id: state.activeDocId, tags: [...new Set([...(cur?.tags || []), val])] }),
-        });
-        replaceNoteInState(res.note);
-        renderActiveDocTags(res.note);
-        renderSidebar();
-        renderDocList();
-      }
-    });
-
-    $('btnToggleDocPin').onclick = async () => {
-      const cur = state.notes.find(x => x.id === state.activeDocId);
-      if (!cur) return;
-      const res = await api('./api/note', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: cur.id, pinned: !cur.pinned }),
-      });
-      replaceNoteInState(res.note);
-      $('btnToggleDocPin').textContent = res.note.pinned ? '📌 已置顶' : '📌 置顶';
-      renderSidebar();
-      renderDocList();
-    };
-
-    $('btnDocShareCard').onclick = async () => {
-      await flushActiveDocSave();
-      const cur = state.notes.find(x => x.id === state.activeDocId);
-      if (!cur) return;
-      const selected = window.getSelection()?.toString().trim();
-      window.JingJiShareCard?.open({ ...cur, text: selected || cur.content || '' });
-    };
-
-    $('btnToggleOutline').onclick = () => { $('docOutlineBox').hidden = !$('docOutlineBox').hidden; };
-    $('btnOpenHistory').onclick = () => openHistoryModal();
-
-    $('btnDownloadSingleMd').onclick = async () => {
-      await flushActiveDocSave();
-      const cur = state.notes.find(x => x.id === state.activeDocId);
-      if (!cur) return;
-      const text = (cur.title ? `# ${cur.title}\n\n` : '') + (cur.content || '');
-      const blob = new Blob([text], { type: 'text/markdown;charset=utf-8' });
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(blob);
-      a.download = `${(cur.title || '未命名文稿').replace(/[\\/:*?"<>|]/g, '_')}.md`;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 2000);
-    };
-
-    $('btnDocToMemo').onclick = async () => {
-      await flushActiveDocSave();
-      const cur = state.notes.find(x => x.id === state.activeDocId);
-      if (!cur) return;
-      const mergedBody = (cur.title ? `**${cur.title}**\n\n` : '') + (cur.content || '');
-      const res = await api('./api/note', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: cur.id, kind: 'memo', title: '', content: mergedBody }),
-      });
-      replaceNoteInState(res.note);
-      state.activeDocId = '';
-      switchNav('memos');
-    };
-
-    $('btnTrashDoc').onclick = async () => {
-      if (!state.activeDocId) return;
-      const res = await api(`./api/note/${encodeURIComponent(state.activeDocId)}/trash`, { method: 'POST', body: '{}' });
-      replaceNoteInState(res.note);
-      state.activeDocId = '';
-      document.documentElement.removeAttribute('data-mobile-doc');
-      renderAll();
-    };
-
-    $('btnMobileBackToList').onclick = async () => {
-      await flushActiveDocSave();
-      document.documentElement.removeAttribute('data-mobile-doc');
-    };
 
     $('btnSyncJingduNotes').onclick = async () => {
       const btn = $('btnSyncJingduNotes');
@@ -1576,12 +1043,12 @@ window.JingJiApp = (() => {
       try {
         const res = await api('./api/sync-jingdu-notes', { method: 'POST', body: '{}' });
         await reloadDataSilently();
-        state.nav = 'memos';
+        state.nav = 'all';
         state.filterTag = '静读';
         state.expandedTagRoots.add('静读');
         renderAll();
-        const extra = res.addedCount ? `（新增 ${res.addedCount} 条）` : '（已是最新）';
-        window.JingJiToast?.show?.(`✓ 已同步 ${res.syncedBooks} 本书 · 共 ${res.totalHighlights} 条静读笔记${extra}`, 3200);
+        const extra = res.addedCount ? `（新增 ${res.addedCount} 则）` : '（已是最新）';
+        window.JingJiToast?.show?.(`已同步 ${res.syncedBooks} 本书 · ${res.totalHighlights} 则笔记${extra}`, 3000);
       } catch (e) {
         alert('同步静读笔记失败：' + (e.message || e));
       } finally {
@@ -1591,13 +1058,11 @@ window.JingJiApp = (() => {
     };
 
     $('btnOpenCloud').onclick = () => window.JingJiCloud.openModal();
-    $('btnMobileSyncTop').onclick = () => window.JingJiCloud.openModal();
     $('btnBannerPair').onclick = () => window.JingJiCloud.openModal();
     $('btnOpenTheme').onclick = () => { $('themeModal').hidden = false; };
     $('btnMobileThemeTop').onclick = () => { $('themeModal').hidden = false; };
     if ($('btnTopFontPanel')) $('btnTopFontPanel').onclick = () => { $('themeModal').hidden = false; };
-    if ($('btnDocFontPanel')) $('btnDocFontPanel').onclick = () => { $('themeModal').hidden = false; };
-    if ($('btnDocMobileFont')) $('btnDocMobileFont').onclick = () => { $('themeModal').hidden = false; };
+
     document.querySelectorAll('[data-fs-delta]').forEach(btn => {
       btn.onclick = () => stepFontSize(Number(btn.dataset.fsDelta));
     });
@@ -1611,14 +1076,11 @@ window.JingJiApp = (() => {
         const tab = btn.dataset.mtab;
         if (tab === 'cloud') { window.JingJiCloud.openModal(); return; }
         document.documentElement.setAttribute('data-mobile-tab', tab);
-        document.documentElement.removeAttribute('data-mobile-doc');
-        state.filterTag = '';
-        if (tab === 'memos') switchNav('memos');
-        else if (tab === 'docs') switchNav('docs');
+        if (tab === 'all') { state.filterTag = ''; switchNav('all'); }
+        else if (tab === 'review') { state.filterTag = ''; switchNav('review'); }
         syncMobileTabHighlight();
       };
     });
-    $('btnMobileQuickNew').onclick = () => createNewDoc();
 
     document.querySelectorAll('#themeSwatches .swatch').forEach(sw => {
       sw.onclick = () => savePrefs({ theme: sw.dataset.t });
@@ -1630,7 +1092,6 @@ window.JingJiApp = (() => {
     $('selFontWeight').onchange = e => savePrefs({ fw: Number(e.target.value) });
     if ($('rngPcShift')) $('rngPcShift').oninput = e => savePrefs({ pcShift: Number(e.target.value) });
     if ($('btnResetPcShift')) $('btnResetPcShift').onclick = () => savePrefs({ pcShift: -70 });
-    $('selPaperWidth').onchange = e => savePrefs({ paperW: e.target.value });
 
     document.querySelectorAll('[data-close]').forEach(btn => {
       btn.onclick = () => { $(btn.dataset.close).hidden = true; };
@@ -1638,6 +1099,7 @@ window.JingJiApp = (() => {
     document.querySelectorAll('.modal-backdrop').forEach(bd => {
       bd.addEventListener('click', e => { if (e.target === bd) bd.hidden = true; });
     });
+
     $('btnCloseLightbox').onclick = () => { $('imgLightbox').hidden = true; };
     $('btnLightboxPrev').onclick = e => {
       e.stopPropagation();
@@ -1672,14 +1134,11 @@ window.JingJiApp = (() => {
     window.addEventListener('keydown', e => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        if (isStreamMode()) $('globalSearchInput').focus();
-        else $('docSearchInput').focus();
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'n') {
-        e.preventDefault();
-        createNewDoc();
+        $('globalSearchInput').focus();
       } else if (e.altKey && e.key.toLowerCase() === 'n') {
         e.preventDefault();
-        switchNav('memos');
+        state.filterTag = '';
+        switchNav('all');
         setTimeout(() => quickEditor.focus(), 40);
       } else if (e.altKey && e.key.toLowerCase() === 's') {
         e.preventDefault();
@@ -1693,9 +1152,6 @@ window.JingJiApp = (() => {
       } else if (e.altKey && e.key === '0') {
         e.preventDefault();
         savePrefs({ fs: window.innerWidth <= 860 ? 18 : 19, uiFs: window.innerWidth <= 860 ? 15.5 : 16 });
-      } else if (e.key === 'F11' && !isStreamMode()) {
-        e.preventDefault();
-        toggleZenMode();
       } else if (!$('imgLightbox').hidden && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
         e.preventDefault();
         if (lightboxState.images.length > 1) {
@@ -1708,14 +1164,8 @@ window.JingJiApp = (() => {
         $('imgLightbox').hidden = true;
         $('cloudModal').hidden = true;
         $('themeModal').hidden = true;
-        $('historyModal').hidden = true;
         $('shareCardModal').hidden = true;
-        if (state.zenMode) toggleZenMode();
       }
-    });
-
-    window.addEventListener('beforeunload', () => {
-      if (dirtyDocPayload) flushActiveDocSave();
     });
 
     document.addEventListener('visibilitychange', async () => {
@@ -1747,7 +1197,6 @@ window.JingJiApp = (() => {
   return {
     reloadDataSilently,
     onCloudStateChanged: updateCloudBadge,
-    openByTitle,
     openLightbox,
     canOcr: () => state.isLocal,
   };

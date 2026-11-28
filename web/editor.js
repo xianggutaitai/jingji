@@ -542,37 +542,14 @@ window.JingJiEditor = class JingJiEditor {
 
     this.toolbar = document.createElement('div');
     this.toolbar.className = 'jje-toolbar';
-    const tools = this.compact
-      ? [
-          { cmd: 'tag', label: '# 标签', title: '插入 #标签' },
-          { cmd: 'bold', label: 'B', title: '加粗 (Ctrl+B)', cls: 'is-bold' },
-          { cmd: 'highlight', label: '高亮', title: '重点标记' },
-          { cmd: 'quote', label: '❝ 引用', title: '引用块' },
-          { cmd: 'image', label: '＋图片', title: '上传或粘贴截图 (Ctrl+V)' },
-          { cmd: 'source', label: '源码', title: '切换 Markdown 源码 (Ctrl+/)', right: true },
-        ]
-      : [
-          { cmd: 'h1', label: 'H1', title: '一级标题' },
-          { cmd: 'h2', label: 'H2', title: '二级标题' },
-          { cmd: 'h3', label: 'H3', title: '三级标题' },
-          { sep: true },
-          { cmd: 'bold', label: 'B', title: '加粗 (Ctrl+B)', cls: 'is-bold' },
-          { cmd: 'italic', label: 'I', title: '斜体 (Ctrl+I)', cls: 'is-italic' },
-          { cmd: 'highlight', label: '高亮', title: '荧光笔高亮' },
-          { cmd: 'strike', label: 'S', title: '删除线', cls: 'is-strike' },
-          { cmd: 'code', label: '<>', title: '行内代码' },
-          { sep: true },
-          { cmd: 'ul', label: '• 列表', title: '无序列表' },
-          { cmd: 'ol', label: '1. 列表', title: '有序列表' },
-          { cmd: 'table', label: '⊞ 表格', title: '插入三列表格' },
-          { cmd: 'quote', label: '❝ 引用', title: '引用块' },
-          { cmd: 'hr', label: '―', title: '分割线' },
-          { sep: true },
-          { cmd: 'tag', label: '#标签', title: '插入标签' },
-          { cmd: 'wikilink', label: '[[双链]]', title: '引用其他笔记' },
-          { cmd: 'image', label: '＋插图', title: '插入或粘贴图片 (Ctrl+V)' },
-          { cmd: 'source', label: '源码', title: '切换纯 Markdown 源码视图 (Ctrl+/)', right: true },
-        ];
+    const tools = [
+      { cmd: 'tag', label: '# 标签', title: '插入 #标签' },
+      { cmd: 'bold', label: '粗体', title: '加粗 (Ctrl+B)', cls: 'is-bold' },
+      { cmd: 'highlight', label: '荧光', title: '重点标记' },
+      { cmd: 'quote', label: '引述', title: '引用块' },
+      { cmd: 'image', label: '插图', title: '上传或粘贴图片 (Ctrl+V)' },
+      { cmd: 'source', label: '源码', title: '切换 Markdown 源码 (Ctrl+/)', right: true },
+    ];
 
     for (const t of tools) {
       if (t.sep) {
