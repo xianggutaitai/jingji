@@ -6,7 +6,7 @@
  */
 'use strict';
 
-const SHELL_CACHE = 'wunian-shell-d37b8b03c8';
+const SHELL_CACHE = 'wunian-shell-195056ed83';
 const DB_NAME = 'jingji-cloud-v1';
 const DB_VERSION = 1;
 
@@ -128,9 +128,21 @@ self.addEventListener('fetch', event => {
 
   if (url.pathname.includes('/api/')) return;
 
+  // 页面导航优先走网络以获取最新图标与版本，离线则回退本地缓存
   event.respondWith((async () => {
     const cache = await caches.open(SHELL_CACHE);
-    const cached = await cache.match(req, { ignoreSearch: req.mode === 'navigate' });
+    if (req.mode === 'navigate') {
+      try {
+        const fresh = await fetch(new Request(req.url, { cache: 'no-cache' }));
+        if (fresh && fresh.ok) {
+          cache.put('./index.html', fresh.clone()).catch(() => {});
+          return fresh;
+        }
+      } catch { }
+      return (await cache.match('./index.html')) || (await cache.match('./')) || new Response('离线状态下未找到该页面', { status: 503 });
+    }
+
+    const cached = await cache.match(req);
     const netPromise = fetch(req).then(resp => {
       if (resp && resp.ok && resp.type === 'basic') {
         cache.put(req, resp.clone()).catch(() => {});
@@ -141,10 +153,6 @@ self.addEventListener('fetch', event => {
     if (cached) return cached;
     const net = await netPromise;
     if (net) return net;
-    if (req.mode === 'navigate') {
-      const fallback = await cache.match('./index.html') || await cache.match('./');
-      if (fallback) return fallback;
-    }
     return new Response('离线状态下未找到该资源', { status: 503 });
   })());
 });
