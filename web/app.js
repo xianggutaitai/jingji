@@ -2,7 +2,8 @@
 'use strict';
 
 window.JingJiApp = (() => {
-  const PREF_LS_KEY = 'jingji.device.prefs.v1';
+  const PREF_LS_KEY = 'jingji.device.prefs.v2';
+  const LEGACY_PREF_KEY = 'jingji.device.prefs.v1';
   const DAY_THEME_LS_KEY = 'jingji.device.dayTheme.v1';
   const QUICK_DRAFT_KEY = 'jingji.quick.draft.v1';
   const STREAM_PAGE_SIZE = 45;  // 分页按需渲染，7,000+ 条速记零卡顿秒开
@@ -16,6 +17,7 @@ window.JingJiApp = (() => {
     sans: '"Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif',
     serif: '"Source Han Serif SC", "Noto Serif SC", "Songti SC", "SimSun", Georgia, serif',
     kai: '"LXGW WenKai", "Kaiti SC", "STKaiti", "KaiTi", serif',
+    hei: '"Microsoft YaHei UI", "PingFang SC", "Heiti SC", sans-serif',
   };
 
   const state = {
@@ -28,7 +30,6 @@ window.JingJiApp = (() => {
     cloud: {},
     nav: 'memos',          // 'memos' | 'docs' | 'all' | 'pinned' | 'review' | 'trash' | 'folder:<id>'
     filterTag: '',
-    filterDate: '',
     tagSearchQuery: '',
     searchQuery: '',
     docSearchQuery: '',
@@ -43,8 +44,10 @@ window.JingJiApp = (() => {
     streamRenderedCount: 0,
     prefs: {
       theme: 'paper',
-      fs: window.innerWidth <= 860 ? 16 : 17,
-      lh: 1.8,
+      fs: window.innerWidth <= 860 ? 18 : 19,
+      uiFs: window.innerWidth <= 860 ? 15.5 : 16,
+      fw: 400,
+      lh: 1.85,
       font: 'sans',
       paperW: '760px',
     },
@@ -148,21 +151,37 @@ window.JingJiApp = (() => {
     return { tags: sortedTags, notes: noteTitles };
   }
 
-  /* ══════════════════════ 外观、日夜切换与专注模式 ══════════════════════ */
+  /* ══════════════════════ 字体字号、外观与专注模式 ══════════════════════ */
   function loadLocalPrefs() {
     try {
       const saved = JSON.parse(localStorage.getItem(PREF_LS_KEY) || 'null');
-      if (saved && typeof saved === 'object') state.prefs = { ...state.prefs, ...saved };
+      if (saved && typeof saved === 'object') {
+        state.prefs = { ...state.prefs, ...saved };
+      } else {
+        const legacy = JSON.parse(localStorage.getItem(LEGACY_PREF_KEY) || 'null');
+        if (legacy && typeof legacy === 'object') {
+          if (legacy.theme) state.prefs.theme = legacy.theme;
+          if (legacy.font) state.prefs.font = legacy.font;
+          if (legacy.paperW) state.prefs.paperW = legacy.paperW;
+        }
+      }
     } catch { }
     applyPrefs();
   }
 
   function applyPrefs() {
     const p = state.prefs;
+    const fs = Math.min(30, Math.max(14, Number(p.fs) || 19));
+    const uiFs = Math.min(22, Math.max(13, Number(p.uiFs) || 16));
+    const fw = Number(p.fw) === 500 ? 500 : 400;
+    const lh = Number(p.lh) || 1.85;
     const isDark = p.theme === 'night' || p.theme === 'black';
+
     document.documentElement.setAttribute('data-theme', p.theme || 'paper');
-    document.documentElement.style.setProperty('--fs', (p.fs || 17) + 'px');
-    document.documentElement.style.setProperty('--lh', String(p.lh || 1.8));
+    document.documentElement.style.setProperty('--fs', fs + 'px');
+    document.documentElement.style.setProperty('--ui-fs', uiFs + 'px');
+    document.documentElement.style.setProperty('--fw', String(fw));
+    document.documentElement.style.setProperty('--lh', String(lh));
     document.documentElement.style.setProperty('--font-body', FONT_STACKS[p.font] || FONT_STACKS.sans);
     document.documentElement.style.setProperty('--paper-w', p.paperW || '760px');
     const metaTheme = $('metaThemeColor');
@@ -172,15 +191,34 @@ window.JingJiApp = (() => {
     if ($('btnToggleNight')) $('btnToggleNight').textContent = icon;
     if ($('btnMobileNightTop')) $('btnMobileNightTop').textContent = icon;
 
-    $('lblFsVal').textContent = (p.fs || 17) + 'px';
-    $('rngFontSize').value = p.fs || 17;
-    $('lblLhVal').textContent = p.lh || 1.8;
-    $('rngLineHeight').value = p.lh || 1.8;
-    $('selFontFamily').value = p.font || 'sans';
-    $('selPaperWidth').value = p.paperW || '760px';
+    if ($('lblTopFs')) $('lblTopFs').textContent = `Aa ${fs}px`;
+    if ($('lblFsVal')) $('lblFsVal').textContent = fs + 'px';
+    if ($('rngFontSize')) $('rngFontSize').value = fs;
+    if ($('lblUiFsVal')) $('lblUiFsVal').textContent = uiFs + 'px';
+    if ($('rngUiFontSize')) $('rngUiFontSize').value = uiFs;
+    if ($('lblLhVal')) $('lblLhVal').textContent = lh;
+    if ($('rngLineHeight')) $('rngLineHeight').value = lh;
+    if ($('selFontFamily')) $('selFontFamily').value = p.font || 'sans';
+    if ($('selFontWeight')) $('selFontWeight').value = String(fw);
+    if ($('selPaperWidth')) $('selPaperWidth').value = p.paperW || '760px';
+
     document.querySelectorAll('#themeSwatches .swatch').forEach(btn => {
       btn.classList.toggle('is-active', btn.dataset.t === p.theme);
     });
+    document.querySelectorAll('#fsPresetGrid .fs-preset-btn').forEach(btn => {
+      btn.classList.toggle('is-active', Number(btn.dataset.fs) === fs);
+    });
+  }
+
+  function stepFontSize(delta) {
+    const curFs = Number(state.prefs.fs) || 19;
+    const curUi = Number(state.prefs.uiFs) || 16;
+    const nextFs = Math.min(30, Math.max(14, curFs + delta));
+    if (nextFs === curFs) return;
+    // 联动微调界面字号（正文每增减 2px，侧栏与按钮联动增减 1px）
+    const nextUi = Math.min(22, Math.max(13, Math.round((curUi + delta * 0.5) * 2) / 2));
+    savePrefs({ fs: nextFs, uiFs: nextUi });
+    window.JingJiToast?.show?.(`字号已调至 ${nextFs}px`, 1100);
   }
 
   function savePrefs(patch) {
@@ -292,43 +330,8 @@ window.JingJiApp = (() => {
       btn.classList.toggle('is-active', btn.dataset.nav === state.nav && !state.filterTag);
     });
 
-    renderHeatmap(activeNotes);
     renderFolders(activeNotes);
     renderTagTree(activeNotes);
-  }
-
-  function renderHeatmap(activeNotes) {
-    const counts = new Map();
-    for (const n of activeNotes) {
-      const k = dateKey(n.ct || n.mt);
-      counts.set(k, (counts.get(k) || 0) + 1);
-    }
-    const grid = $('heatmapGrid');
-    grid.innerHTML = '';
-    const days = 84;
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    let activeDays = 0;
-
-    for (let i = days - 1; i >= 0; i--) {
-      const d = new Date(today);
-      d.setDate(today.getDate() - i);
-      const k = dateKey(d.getTime());
-      const c = counts.get(k) || 0;
-      if (c > 0) activeDays++;
-      const cell = document.createElement('div');
-      cell.className = 'hm-cell' + (state.filterDate === k ? ' is-selected' : '');
-      cell.dataset.lv = c === 0 ? '0' : (c <= 2 ? '1' : (c <= 5 ? '2' : '3'));
-      cell.title = `${k}：${c} 条记录`;
-      cell.onclick = () => {
-        state.filterDate = state.filterDate === k ? '' : k;
-        if (state.filterDate && !isStreamMode()) state.nav = 'all';
-        closeMobileBrowseIfOpen();
-        renderAll();
-      };
-      grid.appendChild(cell);
-    }
-    $('heatmapStat').textContent = `近12周活跃 ${activeDays} 天`;
   }
 
   function renderFolders(activeNotes) {
@@ -358,7 +361,7 @@ window.JingJiApp = (() => {
         </div>
       `;
       row.querySelector('.sb-folder-btn').onclick = () => {
-        state.filterTag = ''; state.filterDate = '';
+        state.filterTag = '';
         switchNav(navKey);
         closeMobileBrowseIfOpen();
       };
@@ -475,7 +478,7 @@ window.JingJiApp = (() => {
 
   /* ══════════════════════ 视图路由与万级笔记分页渲染 ══════════════════════ */
   function isStreamMode() {
-    if (state.filterTag || state.filterDate) return true;
+    if (state.filterTag) return true;
     return ['memos', 'all', 'pinned', 'review', 'trash'].includes(state.nav);
   }
 
@@ -506,7 +509,6 @@ window.JingJiApp = (() => {
     if (state.filterTag) {
       if (!(n.tags || []).some(t => t === state.filterTag || t.startsWith(state.filterTag + '/'))) return false;
     }
-    if (state.filterDate && dateKey(n.ct || n.mt) !== state.filterDate) return false;
     if (qLower) {
       const hay = `${n.title || ''}\n${n.content || ''}\n${(n.tags || []).join(' ')}`.toLowerCase();
       if (!hay.includes(qLower)) return false;
@@ -549,11 +551,8 @@ window.JingJiApp = (() => {
     $('currentViewTitle').textContent = titles[state.nav] || '⚡ 速记流';
 
     const chip = $('activeFilterChip');
-    const parts = [];
-    if (state.filterTag) parts.push('#' + state.filterTag);
-    if (state.filterDate) parts.push('📅 ' + state.filterDate);
-    chip.hidden = !parts.length;
-    if (parts.length) $('activeFilterText').textContent = parts.join(' · ');
+    chip.hidden = !state.filterTag;
+    if (state.filterTag) $('activeFilterText').textContent = '#' + state.filterTag;
 
     $('quickComposerCard').hidden = (state.nav === 'trash' || state.nav === 'review');
     $('reviewBar').hidden = state.nav !== 'review';
@@ -658,16 +657,16 @@ window.JingJiApp = (() => {
     const qLower = q.toLowerCase();
 
     let items = [];
-    if (state.nav === 'trash' && !state.filterTag && !state.filterDate) {
+    if (state.nav === 'trash' && !state.filterTag) {
       items = state.notes.filter(n => n.trashed && matchesNoteFilter(n, qLower));
-    } else if (state.nav === 'review' && !state.filterTag && !state.filterDate && !qLower) {
+    } else if (state.nav === 'review' && !state.filterTag && !qLower) {
       if (!state.reviewSeedIds.length) shuffleReviewNotes();
       const map = new Map(state.notes.filter(n => !n.trashed).map(n => [n.id, n]));
       items = state.reviewSeedIds.map(id => map.get(id)).filter(Boolean);
     } else {
       items = state.notes.filter(n => {
         if (n.trashed) return false;
-        if (!state.filterTag && !state.filterDate) {
+        if (!state.filterTag) {
           if (state.nav === 'memos' && n.kind === 'doc') return false;
           if (state.nav === 'pinned' && !n.pinned) return false;
         }
@@ -1205,7 +1204,7 @@ window.JingJiApp = (() => {
       renderAll();
     };
 
-    $('btnClearFilter').onclick = () => { state.filterTag = ''; state.filterDate = ''; renderAll(); };
+    $('btnClearFilter').onclick = () => { state.filterTag = ''; renderAll(); };
     $('btnShuffleReview').onclick = () => { shuffleReviewNotes(); renderStreamList({ resetScroll: true }); };
 
     $('tagFilterInput').addEventListener('input', e => {
@@ -1375,6 +1374,15 @@ window.JingJiApp = (() => {
     $('btnBannerPair').onclick = () => window.JingJiCloud.openModal();
     $('btnOpenTheme').onclick = () => { $('themeModal').hidden = false; };
     $('btnMobileThemeTop').onclick = () => { $('themeModal').hidden = false; };
+    if ($('btnTopFontPanel')) $('btnTopFontPanel').onclick = () => { $('themeModal').hidden = false; };
+    if ($('btnDocFontPanel')) $('btnDocFontPanel').onclick = () => { $('themeModal').hidden = false; };
+    if ($('btnDocMobileFont')) $('btnDocMobileFont').onclick = () => { $('themeModal').hidden = false; };
+    document.querySelectorAll('[data-fs-delta]').forEach(btn => {
+      btn.onclick = () => stepFontSize(Number(btn.dataset.fsDelta));
+    });
+    document.querySelectorAll('#fsPresetGrid .fs-preset-btn').forEach(btn => {
+      btn.onclick = () => savePrefs({ fs: Number(btn.dataset.fs), uiFs: Number(btn.dataset.uifs) });
+    });
     $('btnRetryConn').onclick = () => reloadDataSilently();
 
     document.querySelectorAll('#mobileTabbar .mtab[data-mtab]').forEach(btn => {
@@ -1383,7 +1391,7 @@ window.JingJiApp = (() => {
         if (tab === 'cloud') { window.JingJiCloud.openModal(); return; }
         document.documentElement.setAttribute('data-mobile-tab', tab);
         document.documentElement.removeAttribute('data-mobile-doc');
-        state.filterTag = ''; state.filterDate = '';
+        state.filterTag = '';
         if (tab === 'memos') switchNav('memos');
         else if (tab === 'docs') switchNav('docs');
         syncMobileTabHighlight();
@@ -1395,8 +1403,10 @@ window.JingJiApp = (() => {
       sw.onclick = () => savePrefs({ theme: sw.dataset.t });
     });
     $('rngFontSize').oninput = e => savePrefs({ fs: Number(e.target.value) });
+    $('rngUiFontSize').oninput = e => savePrefs({ uiFs: Number(e.target.value) });
     $('rngLineHeight').oninput = e => savePrefs({ lh: Number(e.target.value) });
     $('selFontFamily').onchange = e => savePrefs({ font: e.target.value });
+    $('selFontWeight').onchange = e => savePrefs({ fw: Number(e.target.value) });
     $('selPaperWidth').onchange = e => savePrefs({ paperW: e.target.value });
 
     document.querySelectorAll('[data-close]').forEach(btn => {
@@ -1419,6 +1429,15 @@ window.JingJiApp = (() => {
         e.preventDefault();
         switchNav('memos');
         setTimeout(() => quickEditor.focus(), 40);
+      } else if (e.altKey && (e.key === '=' || e.key === '+')) {
+        e.preventDefault();
+        stepFontSize(1);
+      } else if (e.altKey && e.key === '-') {
+        e.preventDefault();
+        stepFontSize(-1);
+      } else if (e.altKey && e.key === '0') {
+        e.preventDefault();
+        savePrefs({ fs: window.innerWidth <= 860 ? 18 : 19, uiFs: window.innerWidth <= 860 ? 15.5 : 16 });
       } else if (e.key === 'F11' && !isStreamMode()) {
         e.preventDefault();
         toggleZenMode();

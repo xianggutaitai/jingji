@@ -63,15 +63,6 @@
         </button>
       </nav>
 
-      <!-- 12周活跃热力图 -->
-      <div class="sb-heatmap-card">
-        <div class="sb-sec-head">
-          <span>记录热力</span>
-          <span id="heatmapStat" class="muted" style="font-size:.82em"></span>
-        </div>
-        <div id="heatmapGrid" class="heatmap-grid" title="点击格子按日期筛选"></div>
-      </div>
-
       <!-- 文件夹分组 -->
       <div class="sb-section">
         <div class="sb-sec-head">
@@ -99,7 +90,7 @@
         <button type="button" class="sb-foot-btn" id="btnImportFiles" title="导入 flomo 备份 .zip / .md / .txt">📥 导入</button>
         <button type="button" class="sb-foot-btn" id="btnOpenExportDir" title="打开本机自动生成的 Markdown 文件夹" hidden>📂 MD目录</button>
         <a class="sb-foot-btn" id="btnExportZip" href="./api/export-zip" download title="打包下载全部 Markdown 与原图">📦 备份</a>
-        <button type="button" class="sb-foot-btn" id="btnOpenTheme" title="调字号、行距与纸色主题">Aa 外观</button>
+        <button type="button" class="sb-foot-btn" id="btnOpenTheme" title="调整正文字号、界面字号、字体与纸色主题">Aa 字体与外观</button>
       </div>
       <input type="file" id="importFileInput" accept=".zip,.md,.markdown,.txt,.html,.htm" multiple hidden/>
     </aside>
@@ -118,8 +109,13 @@
           <div class="search-box">
             <input type="search" id="globalSearchInput" class="inp search-inp" placeholder="搜索速记、文稿或 #标签 (Ctrl+K)…"/>
           </div>
+          <div class="font-stepper desktop-only" title="快速调节字号（点击中间打开完整字体与排版设置）">
+            <button type="button" class="fs-step-btn" data-fs-delta="-1" title="缩小字号 (Alt+-)">A-</button>
+            <button type="button" class="fs-open-btn" id="btnTopFontPanel"><span id="lblTopFs">Aa 19px</span></button>
+            <button type="button" class="fs-step-btn" data-fs-delta="1" title="放大字号 (Alt+=)">A+</button>
+          </div>
           <button type="button" class="btn ghost tiny mobile-only" id="btnMobileNightTop" title="切换日夜">🌙</button>
-          <button type="button" class="btn ghost tiny mobile-only" id="btnMobileThemeTop">Aa</button>
+          <button type="button" class="btn ghost tiny mobile-only" id="btnMobileThemeTop" title="字体与外观">Aa</button>
           <button type="button" class="btn ghost tiny mobile-only" id="btnMobileSyncTop">☁</button>
         </div>
       </header>
@@ -193,6 +189,12 @@
               </div>
               <div class="dep-right">
                 <span id="docSaveIndicator" class="save-ind muted">已保存</span>
+                <div class="font-stepper desktop-only" title="快速调节字号">
+                  <button type="button" class="fs-step-btn" data-fs-delta="-1" title="缩小字号">A-</button>
+                  <button type="button" class="fs-open-btn" id="btnDocFontPanel">Aa 字体</button>
+                  <button type="button" class="fs-step-btn" data-fs-delta="1" title="放大字号">A+</button>
+                </div>
+                <button type="button" class="btn ghost tiny mobile-only" id="btnDocMobileFont">Aa</button>
                 <button type="button" class="btn ghost tiny" id="btnDocShareCard" title="生成艺术分享卡片（选中文字可仅生成选区）">分享卡片</button>
                 <button type="button" class="btn ghost tiny" id="btnToggleOutline" title="章节目录大纲">目录</button>
                 <button type="button" class="btn ghost tiny" id="btnOpenHistory" title="查看与恢复历史版本">历史</button>
@@ -257,14 +259,59 @@
     </div>
   </div>
 
-  <!-- ══════════════ 弹窗 2：外观与排版设置 ══════════════ -->
+  <!-- ══════════════ 弹窗 2：字体、字号与外观设置 ══════════════ -->
   <div id="themeModal" class="modal-backdrop" hidden>
-    <div class="modal-panel" style="max-width:440px">
+    <div class="modal-panel" style="max-width:480px">
       <div class="modal-head">
-        <h3>Aa 外观与排版偏好</h3>
+        <h3>Aa 字体大小与排版外观</h3>
         <button type="button" class="modal-close" data-close="themeModal">✕</button>
       </div>
       <div class="modal-body">
+        <div class="pref-row">
+          <label>一键字号预设（同步调节正文与侧边栏菜单）</label>
+          <div class="fs-preset-grid" id="fsPresetGrid">
+            <button type="button" class="fs-preset-btn" data-fs="16" data-uifs="14.5">紧凑 16</button>
+            <button type="button" class="fs-preset-btn" data-fs="19" data-uifs="16">舒适 19</button>
+            <button type="button" class="fs-preset-btn" data-fs="22" data-uifs="17.5">大字 22</button>
+            <button type="button" class="fs-preset-btn" data-fs="26" data-uifs="19">超大 26</button>
+          </div>
+        </div>
+        <div class="pref-row">
+          <label style="display:flex;justify-content:space-between;align-items:center">
+            <span>笔记正文字号 <b id="lblFsVal">19px</b></span>
+            <span style="display:inline-flex;gap:4px">
+              <button type="button" class="btn ghost tiny" data-fs-delta="-1" style="padding:.15em .55em">A-</button>
+              <button type="button" class="btn ghost tiny" data-fs-delta="1" style="padding:.15em .55em">A+</button>
+            </span>
+          </label>
+          <input type="range" id="rngFontSize" min="14" max="30" step="1" value="19" style="width:100%"/>
+        </div>
+        <div class="pref-row">
+          <label>左侧菜单与标签字号 <b id="lblUiFsVal">16px</b></label>
+          <input type="range" id="rngUiFontSize" min="13" max="22" step="0.5" value="16" style="width:100%"/>
+        </div>
+        <div class="pref-row">
+          <label>字体类型</label>
+          <select id="selFontFamily" class="inp">
+            <option value="sans">清晰黑体（微软雅黑 / 苹方 / 思源黑体）</option>
+            <option value="serif">书卷宋体（思源宋体 / 衬线阅读感）</option>
+            <option value="kai">温润楷体（霞鹜文楷 / 楷体手写感）</option>
+            <option value="hei">硬朗中黑（高对比醒目屏显）</option>
+          </select>
+        </div>
+        <div style="display:flex;gap:.65em;margin-bottom:.95em">
+          <div style="flex:1">
+            <label class="sc-lbl">字体粗细</label>
+            <select id="selFontWeight" class="inp tiny">
+              <option value="400">标准粗细</option>
+              <option value="500">适中加粗（更清晰）</option>
+            </select>
+          </div>
+          <div style="flex:1">
+            <label class="sc-lbl">正文行距 <b id="lblLhVal">1.85</b></label>
+            <input type="range" id="rngLineHeight" min="1.45" max="2.4" step="0.05" value="1.85" style="width:100%;margin-top:.35em"/>
+          </div>
+        </div>
         <div class="pref-row">
           <label>纸色主题</label>
           <div class="theme-swatches" id="themeSwatches">
@@ -276,32 +323,16 @@
             <button type="button" class="swatch" data-t="black" style="background:#000000;color:#f2f2f2">纯黑</button>
           </div>
         </div>
-        <div class="pref-row">
-          <label>正文字号 <b id="lblFsVal">17px</b></label>
-          <input type="range" id="rngFontSize" min="14" max="28" step="1" value="17" style="width:100%"/>
-        </div>
-        <div class="pref-row">
-          <label>正文行距 <b id="lblLhVal">1.8</b></label>
-          <input type="range" id="rngLineHeight" min="1.45" max="2.35" step="0.05" value="1.8" style="width:100%"/>
-        </div>
-        <div class="pref-row">
-          <label>正文字体</label>
-          <select id="selFontFamily" class="inp">
-            <option value="sans">系统黑体 / 思源黑体（默认清晰）</option>
-            <option value="serif">衬线宋体（书卷阅读感）</option>
-            <option value="kai">楷体 / 霞鹜文楷（温润手写感）</option>
-          </select>
-        </div>
-        <div class="pref-row">
+        <div class="pref-row" style="margin-bottom:.4em">
           <label>文稿版心宽度</label>
-          <select id="selPaperWidth" class="inp">
+          <select id="selPaperWidth" class="inp tiny">
             <option value="760px">舒适标准（760px）</option>
             <option value="960px">宽阔研报（960px）</option>
             <option value="100%">全宽铺满</option>
           </select>
         </div>
-        <p class="muted" style="font-size:.85em;margin:.8em 0 0">
-          注：外观与字号仅保存在当前设备本地，电脑大屏与手机窄屏互不干扰。
+        <p class="muted" style="font-size:.82em;margin:.6em 0 0">
+          快捷键：<code>Alt + =</code> 放大字号 · <code>Alt + -</code> 缩小字号（电脑与手机字号各自独立保存）。
         </p>
       </div>
     </div>

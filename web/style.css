@@ -1,9 +1,11 @@
 /* ══════════════ 静记 3.0 · 视觉与响应式样式系统 (style.css) ══════════════ */
 
 :root {
-  --fs: 17px;
-  --lh: 1.8;
-  --paper-w: 760px;
+  --ui-fs: 16px;
+  --fs: 19px;
+  --fw: 400;
+  --lh: 1.85;
+  --paper-w: 780px;
   --sans: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
   --font-body: var(--sans);
   --r: 12px;
@@ -23,7 +25,7 @@ html[data-theme="black"] { --bg:#000000; --bg-sub:#0a0a0a; --fg:#ececec; --muted
 html, body {
   margin: 0; padding: 0; height: 100%;
   background: var(--bg); color: var(--fg);
-  font-family: var(--sans); font-size: 15px;
+  font-family: var(--font-body); font-size: var(--ui-fs);
   -webkit-font-smoothing: antialiased;
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
@@ -78,7 +80,7 @@ code {
 html[data-zen="1"] .sidebar, html[data-zen="1"] .doc-list-pane { display: none !important; }
 
 .sidebar {
-  width: 258px; flex-shrink: 0;
+  width: clamp(264px, 16.6em, 330px); flex-shrink: 0;
   background: var(--bg-sub); border-right: 1px solid var(--line);
   display: flex; flex-direction: column;
   padding: 1.05em 0.85em 0.8em; overflow-y: auto; user-select: none;
@@ -117,25 +119,11 @@ html[data-zen="1"] .sidebar, html[data-zen="1"] .doc-list-pane { display: none !
 .sb-cnt { margin-left: auto; font-size: 0.82em; color: var(--muted); }
 .sb-item.is-active .sb-cnt { color: var(--accent); }
 
-.sb-heatmap-card {
-  background: var(--card); border: 1px solid var(--line);
-  border-radius: 11px; padding: 0.6em 0.75em; margin-bottom: 0.95em;
-}
-.heatmap-grid { display: grid; grid-template-columns: repeat(14, 1fr); gap: 3px; margin-top: 0.42em; }
-.hm-cell {
-  aspect-ratio: 1; border-radius: 2.5px;
-  background: color-mix(in srgb, var(--fg) 7%, transparent); cursor: pointer;
-}
-.hm-cell[data-lv="1"] { background: color-mix(in srgb, var(--accent) 32%, transparent); }
-.hm-cell[data-lv="2"] { background: color-mix(in srgb, var(--accent) 58%, transparent); }
-.hm-cell[data-lv="3"] { background: var(--accent); }
-.hm-cell.is-selected { outline: 2px solid var(--fg); outline-offset: 1px; }
-
 .sb-section { margin-bottom: 0.85em; }
-.sb-tags-sec { flex: 1; min-height: 90px; display: flex; flex-direction: column; }
+.sb-tags-sec { flex: 1; min-height: 150px; display: flex; flex-direction: column; overflow: hidden; }
 .sb-sec-head {
   display: flex; align-items: center; justify-content: space-between;
-  font-size: 0.8em; font-weight: 600; color: var(--muted);
+  font-size: 0.82em; font-weight: 600; color: var(--muted);
   padding: 0 0.45em 0.32em; letter-spacing: 0.04em;
 }
 .sb-add-btn {
@@ -146,7 +134,7 @@ html[data-zen="1"] .sidebar, html[data-zen="1"] .doc-list-pane { display: none !
 .sb-add-btn:hover { background: var(--card); color: var(--accent); }
 
 .sb-list, .sb-tag-list { display: flex; flex-direction: column; gap: 2px; }
-.sb-tag-list { max-height: 290px; overflow-y: auto; padding-right: 2px; }
+.sb-tag-list { flex: 1; overflow-y: auto; padding-right: 2px; }
 .sb-folder-row { display: flex; align-items: center; border-radius: 8px; }
 .sb-folder-row:hover { background: color-mix(in srgb, var(--fg) 6%, transparent); }
 .sb-folder-row.is-active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
@@ -162,7 +150,7 @@ html[data-zen="1"] .sidebar, html[data-zen="1"] .doc-list-pane { display: none !
 
 .sb-tag-item {
   display: flex; align-items: center; justify-content: space-between; gap: 0.4em;
-  padding: 0.34em 0.6em; border-radius: 8px; font-size: 0.89em;
+  padding: 0.36em 0.6em; border-radius: 8px; font-size: 0.92em;
   color: var(--fg); text-align: left;
 }
 .sb-tag-item > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -196,7 +184,30 @@ html[data-zen="1"] .sidebar, html[data-zen="1"] .doc-list-pane { display: none !
   max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .tb-right { display: flex; align-items: center; gap: 0.55em; }
-.search-inp { width: 272px; padding: 0.42em 0.78em; font-size: 0.92em; }
+.search-inp { width: 268px; padding: 0.42em 0.78em; font-size: 0.92em; }
+
+.font-stepper {
+  display: inline-flex; align-items: center;
+  background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+  overflow: hidden; flex-shrink: 0;
+}
+.fs-step-btn, .fs-open-btn {
+  padding: 0.36em 0.62em; font-size: 0.86em; color: var(--fg);
+  transition: background var(--dur), color var(--dur);
+}
+.fs-open-btn {
+  border-left: 1px solid var(--line); border-right: 1px solid var(--line);
+  font-weight: 500; color: var(--muted); font-variant-numeric: tabular-nums;
+}
+.fs-step-btn:hover, .fs-open-btn:hover { background: var(--accent-soft); color: var(--accent); }
+
+.fs-preset-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.45em; }
+.fs-preset-btn {
+  padding: 0.52em 0.3em; border-radius: 9px; border: 1px solid var(--line);
+  background: var(--card); font-size: 0.88em; font-weight: 500;
+}
+.fs-preset-btn:hover { border-color: var(--accent); color: var(--accent); }
+.fs-preset-btn.is-active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 600; }
 
 .stream-workspace { flex: 1; overflow-y: auto; padding: 1.4em 1.4em 5em; }
 .pair-guide-banner, .composer-card, .review-bar, .memo-stream-list, .stream-sentinel {
@@ -264,7 +275,7 @@ html[data-zen="1"] .sidebar, html[data-zen="1"] .doc-list-pane { display: none !
 
 /* 富文本、语音播放器、表格、代码块 */
 .jj-prose, .jje-rich {
-  font-family: var(--font-body); font-size: var(--fs); line-height: var(--lh);
+  font-family: var(--font-body); font-size: var(--fs); font-weight: var(--fw); line-height: var(--lh);
   color: var(--fg); word-break: break-word;
 }
 .jj-prose > *:first-child, .jje-rich > *:first-child { margin-top: 0; }

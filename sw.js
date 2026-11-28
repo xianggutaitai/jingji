@@ -6,7 +6,7 @@
  */
 'use strict';
 
-const SHELL_CACHE = 'jingji-shell-v4';
+const SHELL_CACHE = 'jingji-shell-v5';
 const DB_NAME = 'jingji-cloud-v1';
 const DB_VERSION = 1;
 
