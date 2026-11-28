@@ -348,9 +348,15 @@ window.JingJiShareCard = (() => {
     if (!modal) return;
     modal.hidden = false;
 
-    const cleanBody = cleanMdForCard(noteOrData.text || noteOrData.content || '');
+    let cleanBody = cleanMdForCard(noteOrData.text || noteOrData.content || '');
+    let autoTitle = noteOrData.title || '';
+    const bookCiteMatch = cleanBody.match(/\n*——(《[^》\n]+》)\s*$/);
+    if (bookCiteMatch) {
+      if (!autoTitle) autoTitle = bookCiteMatch[1];
+      cleanBody = cleanBody.slice(0, bookCiteMatch.index).trim();
+    }
     document.getElementById('scTextInp').value = cleanBody;
-    document.getElementById('scTitleInp').value = noteOrData.title || '';
+    document.getElementById('scTitleInp').value = autoTitle;
     document.getElementById('scThoughtInp').value = '';
     const dt = new Date(Number(noteOrData.ct || noteOrData.mt || Date.now()));
     const dateStr = `${dt.getFullYear()}.${String(dt.getMonth() + 1).padStart(2, '0')}.${String(dt.getDate()).padStart(2, '0')}`;
