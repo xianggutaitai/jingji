@@ -1,12 +1,13 @@
-/* ══════════════ 静记 · 手机离线 PWA Service Worker ══════════════
+/* ══════════════ 无念 · 手机离线 PWA 高可靠 Service Worker ══════════════
  * 职责：
- * 1. 离线缓存完整 App Shell（HTML / CSS / JS / 图标），飞行模式下秒开静记。
- * 2. 直接从共享 IndexedDB (`jingji-cloud-v1`) 响应 `/api/media/<asset>` 二进制图片请求，
- *    无需生成易失效的 blob: URL，正文插图与缩略图在离线状态下原生工作。
+ * 1. 离线缓存完整 App Shell（HTML / CSS / JS / 图标），飞行模式与弱网地铁秒开无念。
+ * 2. HTML / CSS / JS 采用「3.2秒限时网络优先 + ignoreSearch 离线兜底」：
+ *    在线打开一次即确保 HTML 与 JS/CSS 版本 100% 同步一致，离线或弱网立即无缝回退缓存。
+ * 3. 直接从共享 IndexedDB (`jingji-cloud-v1`) 响应 `/api/media/<asset>` 图片与语音（含 HTTP 206 Range）。
  */
 'use strict';
 
-const SHELL_CACHE = 'wunian-shell-50717c57b3';
+const SHELL_CACHE = 'wunian-shell-aa20653997';
 const DB_NAME = 'jingji-cloud-v1';
 const DB_VERSION = 1;
 
@@ -70,6 +71,16 @@ self.addEventListener('activate', event => {
   );
 });
 
+async function fetchWithTimeout(req, timeoutMs = 3200) {
+  const ac = new AbortController();
+  const t = setTimeout(() => ac.abort(), timeoutMs);
+  try {
+    return await fetch(req, { signal: ac.signal });
+  } finally {
+    clearTimeout(t);
+  }
+}
+
 async function serveMediaFromIDB(pathname, req) {
   const m = pathname.match(/\/api\/media\/([^/?#]+)$/);
   if (!m) return null;
@@ -128,31 +139,41 @@ self.addEventListener('fetch', event => {
 
   if (url.pathname.includes('/api/')) return;
 
-  // 页面导航优先走网络以获取最新图标与版本，离线则回退本地缓存
   event.respondWith((async () => {
     const cache = await caches.open(SHELL_CACHE);
-    if (req.mode === 'navigate') {
+
+    // 1. 页面导航与 JS/CSS/Manifest：限时网络优先，确保版本更新一次到位；离线/弱网无缝回退缓存
+    const isCodeOrDoc = req.mode === 'navigate' || /\.(?:html|js|css|json)$/i.test(url.pathname) || url.pathname.endsWith('/');
+    if (isCodeOrDoc) {
       try {
-        const fresh = await fetch(new Request(req.url, { cache: 'no-cache' }));
+        const fresh = await fetchWithTimeout(new Request(req.url, { cache: 'no-cache' }), 3200);
         if (fresh && fresh.ok) {
-          cache.put('./index.html', fresh.clone()).catch(() => {});
+          const cleanUrl = url.origin + url.pathname;
+          cache.put(req.mode === 'navigate' ? './index.html' : cleanUrl, fresh.clone()).catch(() => {});
           return fresh;
         }
       } catch { }
-      return (await cache.match('./index.html')) || (await cache.match('./')) || new Response('离线状态下未找到该页面', { status: 503 });
+      if (req.mode === 'navigate') {
+        return (await cache.match('./index.html', { ignoreSearch: true }))
+          || (await cache.match('./', { ignoreSearch: true }))
+          || new Response('离线状态下未找到页面缓存', { status: 503 });
+      }
+      const fallback = (await cache.match(req)) || (await cache.match(req, { ignoreSearch: true }));
+      if (fallback) return fallback;
+      return new Response('离线状态下未找到脚本资源', { status: 503 });
     }
 
-    const cached = await cache.match(req);
-    const netPromise = fetch(req).then(resp => {
-      if (resp && resp.ok && resp.type === 'basic') {
-        cache.put(req, resp.clone()).catch(() => {});
-      }
-      return resp;
-    }).catch(() => null);
-
+    // 2. 图标等静态媒体：缓存优先（兼容 ?v= 查询参数）
+    const cached = (await cache.match(req)) || (await cache.match(req, { ignoreSearch: true }));
     if (cached) return cached;
-    const net = await netPromise;
-    if (net) return net;
-    return new Response('离线状态下未找到该资源', { status: 503 });
+    try {
+      const net = await fetch(req);
+      if (net && net.ok && net.type === 'basic') {
+        cache.put(url.origin + url.pathname, net.clone()).catch(() => {});
+      }
+      return net;
+    } catch {
+      return new Response('离线状态下未找到该图标', { status: 503 });
+    }
   })());
 });

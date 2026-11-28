@@ -1550,20 +1550,41 @@ window.JingJiApp = (() => {
     else state.notes.unshift(note);
   }
 
+  let isSubmittingMemo = false;
+  let isSavingInline = false;
+
+  window.addEventListener('beforeunload', e => {
+    if (state.editingMemoId && inlineMemoEditor) {
+      const orig = state.notes.find(x => x.id === state.editingMemoId)?.content || '';
+      if (inlineMemoEditor.getMarkdown().trim() !== orig.trim()) {
+        e.preventDefault();
+        e.returnValue = '';
+      }
+    }
+  });
+
   async function saveMemoInlineEdit(nid, md) {
-    const d = await api('./api/note', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id: nid, content: md }),
-    });
-    replaceNoteInState(d.note);
-    state.editingMemoId = ''; inlineMemoEditor = null;
-    renderSidebar();
-    renderStreamList({ resetScroll: false });
+    if (isSavingInline) return;
+    isSavingInline = true;
+    try {
+      const d = await api('./api/note', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: nid, content: md }),
+      });
+      replaceNoteInState(d.note);
+      state.editingMemoId = ''; inlineMemoEditor = null;
+      renderSidebar();
+      renderStreamList({ resetScroll: false });
+    } finally {
+      isSavingInline = false;
+    }
   }
 
   async function submitNewMemo() {
+    if (isSubmittingMemo) return;
     const md = quickEditor.getMarkdown().trim();
     if (!md) return;
+    isSubmittingMemo = true;
     $('btnSubmitMemo').disabled = true;
     try {
       const d = await api('./api/note', {
@@ -1577,6 +1598,7 @@ window.JingJiApp = (() => {
       try { localStorage.removeItem(QUICK_DRAFT_KEY); } catch { }
       renderAll();
     } finally {
+      isSubmittingMemo = false;
       $('btnSubmitMemo').disabled = false;
     }
   }

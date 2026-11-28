@@ -330,11 +330,13 @@ window.JingJiCloud = (() => {
   }
 
   async function driveListFolder(folderId) {
+    const safeFid = String(folderId || '').replace(/[^A-Za-z0-9_-]/g, '');
+    if (!safeFid) throw new Error('无效的云盘目录 ID');
     const map = new Map();
     let pageToken = '';
     while (true) {
       const params = new URLSearchParams({
-        q: `'${folderId}' in parents and trashed=false`,
+        q: `'${safeFid}' in parents and trashed=false`,
         spaces: 'drive',
         fields: 'nextPageToken,files(id,name,size,md5Checksum,modifiedTime)',
         pageSize: '1000',
@@ -644,10 +646,12 @@ window.JingJiCloud = (() => {
         const batchPutEntries = [];
         const batchDelKeys = [];
 
-        // 4a. 合入新下载的 pack 基线（不覆盖手机本地尚未同步的脏改动！）
+        // 4a. 合入新下载的 pack 基线（不覆盖手机本地尚未同步的脏改动，并清理旧基线中已被远端彻底移除的未改条目！）
         if (freshPackNotes) {
           notifyUI(`正在写入本地离线数据库…`);
+          const prevPackHashes = runtime.packHashesMap || {};
           const nextPackHashes = {};
+          const remoteHotCheck = { ...(remoteState.notesIndex || {}), ...(remoteState.hotNotes || {}) };
           for (const [nid, rawP] of Object.entries(freshPackNotes)) {
             if (mergedTombs[nid]) continue;
             const pNote = normalizeNoteRecord(nid, rawP);
@@ -666,6 +670,20 @@ window.JingJiCloud = (() => {
                 runtime.baseHashes[nid] = pNote.hash;
               } else if (locH === pNote.hash) {
                 runtime.baseHashes[nid] = pNote.hash;
+              }
+            }
+          }
+          // 若某条笔记曾在旧版 pack 中、手机端未做任何本地修改、且在新版 pack 与 hotNotes 中均已消失，则同步移除避免僵尸复活
+          for (const [oldNid, oldPackH] of Object.entries(prevPackHashes)) {
+            if (!nextPackHashes[oldNid] && !remoteHotCheck[oldNid]) {
+              const loc = lNoteMap.get(oldNid);
+              if (loc) {
+                const locH = loc.hash || await computeNoteHash(loc);
+                if (locH === oldPackH) {
+                  lNoteMap.delete(oldNid);
+                  batchDelKeys.push(oldNid);
+                  delete runtime.baseHashes[oldNid];
+                }
               }
             }
           }
