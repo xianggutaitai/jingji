@@ -965,7 +965,7 @@ window.JingJiEditor = class JingJiEditor {
     const before = ta.value.slice(0, pos);
     const lineStart = before.lastIndexOf('\n') + 1;
     const lineBefore = before.slice(lineStart);
-    const tagMatch = lineBefore.match(/(?:^|[\s，。；：！？、（）()])#([^\s#\[\]]{0,32})$/);
+    const tagMatch = lineBefore.match(/(?:^|[\s，。；：！？、（）()])#([^\s#\[\]]{1,32})$/);
     if (tagMatch) {
       const repStart = pos - tagMatch[1].length - 1;
       this._showSuggestions('tag', tagMatch[1], null, repStart, pos, true);
@@ -1065,7 +1065,7 @@ window.JingJiEditor = class JingJiEditor {
 
     if (tNode.nodeType === Node.TEXT_NODE) {
       const before = tNode.nodeValue.slice(0, tOff);
-      const tagMatch = before.match(/(?:^|[\s，。；：！？、（）()])#([^\s#\[\]]{0,32})$/);
+      const tagMatch = before.match(/(?:^|[\s，。；：！？、（）()])#([^\s#\[\]]{1,32})$/);
       if (tagMatch) {
         this._showSuggestions('tag', tagMatch[1], tNode, tOff - tagMatch[1].length - 1, tOff);
         return;
@@ -1178,24 +1178,56 @@ window.JingJiEditor = class JingJiEditor {
     this._placeCaretStart(wrap.querySelector('tbody td'));
   }
 
+  _fuzzyMatchScore(queryLow, targetLow) {
+    if (!queryLow) return -1;
+    if (targetLow === queryLow) return 1000;
+    if (targetLow.startsWith(queryLow)) return 800 - targetLow.length;
+    if (targetLow.includes('/' + queryLow)) return 700 - targetLow.length;
+    const subIdx = targetLow.indexOf(queryLow);
+    if (subIdx >= 0) return 550 - subIdx * 4 - targetLow.length;
+    // 顺序字符模糊匹配（如输入 #静资 可匹配 #静读/资本之道）
+    let qi = 0;
+    let firstPos = -1;
+    let lastPos = -1;
+    for (let ti = 0; ti < targetLow.length && qi < queryLow.length; ti++) {
+      if (targetLow[ti] === queryLow[qi]) {
+        if (firstPos < 0) firstPos = ti;
+        lastPos = ti;
+        qi++;
+      }
+    }
+    if (qi === queryLow.length) {
+      const span = lastPos - firstPos + 1;
+      return Math.max(50, 320 - (span - queryLow.length) * 12 - firstPos * 3);
+    }
+    return -1;
+  }
+
   _showSuggestions(kind, query, textNode, replaceStart, replaceEnd, isSource = false) {
     const { tags = [], notes = [] } = this.getSuggestions() || {};
-    const q = query.toLowerCase();
+    const q = String(query || '').trim().toLowerCase();
     let list = [];
 
     if (kind === 'tag') {
+      // 必须输入至少 1 个字符才触发标签模糊联想，不再刚敲 # 就弹出一长串列表
+      if (!q) {
+        this.suggestEl.hidden = true;
+        return;
+      }
       const normTags = tags.map(t => typeof t === 'string' ? { name: t, count: 0 } : t);
-      const starts = [];
-      const contains = [];
+      const scored = [];
       for (const item of normTags) {
         const low = item.name.toLowerCase();
-        if (!q || low.startsWith(q)) starts.push(item);
-        else if (low.includes(q)) contains.push(item);
+        const fScore = this._fuzzyMatchScore(q, low);
+        if (fScore > 0) {
+          scored.push({ item, score: fScore + Math.min(80, Math.log2(1 + (item.count || 0)) * 8) });
+        }
       }
-      list = [...starts, ...contains].slice(0, 30).map(it => ({
-        label: '#' + it.name,
-        count: it.count || 0,
-        value: '#' + it.name + ' ',
+      scored.sort((a, b) => b.score - a.score || (b.item.count || 0) - (a.item.count || 0));
+      list = scored.slice(0, 10).map(({ item }) => ({
+        label: '#' + item.name,
+        count: item.count || 0,
+        value: '#' + item.name + ' ',
       }));
     } else {
       const starts = [];

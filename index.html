@@ -254,51 +254,49 @@
     </div>
   </div>
 
-  <!-- ══════════════ 弹窗 3：极简分享卡片预览（单栏直出，微调按需展开） ══════════════ -->
-  <div id="shareCardModal" class="modal-backdrop" hidden>
-    <div class="modal-panel sc-minimal-panel">
-      <div class="modal-head">
-        <h3>分享卡片</h3>
-        <button type="button" class="modal-close" data-close="shareCardModal">✕</button>
+  <!-- ══════════════ 弹窗 3：沉浸式画廊级分享卡片预览台 ══════════════ -->
+  <div id="shareCardModal" class="modal-backdrop sc-studio-backdrop" hidden>
+    <div class="sc-studio-shell">
+      <div class="sc-studio-topbar">
+        <span class="sc-studio-hint">分享卡片 · 手机端长按卡片亦可直接存图</span>
+        <button type="button" class="sc-studio-close" data-close="shareCardModal" title="关闭 (Esc)">✕</button>
       </div>
-      <div class="modal-body sc-minimal-body">
-        <div class="sc-preview-pane">
-          <img id="scPreviewImg" alt="分享卡片预览"/>
-        </div>
 
+      <div class="sc-studio-stage" id="scStudioStage">
+        <img id="scPreviewImg" alt="分享卡片预览"/>
+      </div>
+
+      <div class="sc-studio-dock">
         <div class="sc-theme-strip" id="scThemeList">
-          <button type="button" class="sc-theme-btn is-active" data-theme="zen">禅心</button>
-          <button type="button" class="sc-theme-btn" data-theme="paper">素笺</button>
-          <button type="button" class="sc-theme-btn" data-theme="ink">墨黑</button>
-          <button type="button" class="sc-theme-btn" data-theme="taleb">反脆弱</button>
-          <button type="button" class="sc-theme-btn" data-theme="oldmoney">巴菲特</button>
-          <button type="button" class="sc-theme-btn" data-theme="persona">红黑</button>
-        </div>
-
-        <div class="sc-edit-toggle-row">
-          <button type="button" class="sb-link-btn" id="btnScToggleEdit">微调文字与署名 ▾</button>
+          <button type="button" class="sc-theme-btn is-active" data-theme="zen"><i style="background:#d9d5c5"></i>禅心</button>
+          <button type="button" class="sc-theme-btn" data-theme="paper"><i style="background:#efe6d5"></i>素笺</button>
+          <button type="button" class="sc-theme-btn" data-theme="ink"><i style="background:#252522;border-color:#6e6855"></i>墨黑</button>
+          <button type="button" class="sc-theme-btn" data-theme="taleb"><i style="background:#dcd8ce"></i>反脆弱</button>
+          <button type="button" class="sc-theme-btn" data-theme="oldmoney"><i style="background:#8c2624"></i>巴菲特</button>
+          <button type="button" class="sc-theme-btn" data-theme="persona"><i style="background:#e82332"></i>红黑</button>
         </div>
 
         <div id="scEditCollapse" class="sc-edit-collapse" hidden>
           <textarea id="scTextInp" class="inp" rows="3" placeholder="卡片正文…"></textarea>
-          <div style="display:flex;gap:.5em;margin-top:.5em">
+          <div style="display:flex;gap:.45em;margin-top:.45em">
             <input id="scTitleInp" class="inp tiny" placeholder="出处 / 书名（选填）" style="flex:1.15"/>
             <input id="scSigInp" class="inp tiny" placeholder="落款署名" style="flex:0.75"/>
-            <select id="scSizeSel" class="inp tiny" style="width:94px" title="卡片字号">
-              <option value="38">适中字</option>
-              <option value="45" selected>大字号</option>
-              <option value="52">特大字</option>
+            <select id="scSizeSel" class="inp tiny" style="width:96px" title="卡片字号">
+              <option value="50">舒朗 50</option>
+              <option value="56" selected>大字 56</option>
+              <option value="64">特大 64</option>
             </select>
           </div>
         </div>
         <input id="scMetaInp" type="hidden"/>
 
         <div class="sc-action-row">
-          <button type="button" class="btn" id="btnScCopy" style="flex:1">复制图片</button>
-          <a class="btn ghost" id="btnScDownload" style="text-decoration:none">保存 PNG</a>
-          <button type="button" class="btn ghost" id="btnScSysShare" hidden>分享</button>
+          <button type="button" class="sc-dock-btn is-ghost" id="btnScToggleEdit">微调文字 ▴</button>
+          <button type="button" class="sc-dock-btn is-primary" id="btnScCopy">复制高清图片</button>
+          <button type="button" class="sc-dock-btn is-primary" id="btnScSysShare" hidden>发送 / 存相册</button>
+          <a class="sc-dock-btn is-ghost" id="btnScDownload" style="text-decoration:none">保存 PNG</a>
         </div>
-        <div id="scStatusMsg" class="cloud-msg" style="text-align:center"></div>
+        <div id="scStatusMsg" class="sc-studio-msg"></div>
       </div>
     </div>
   </div>

@@ -785,27 +785,167 @@ mark.jj-search-hit { background: rgba(235, 196, 92, 0.48); border-radius: 3px; }
 .cloud-msg { margin-top: 0.6em; font-size: 0.86em; color: var(--accent); }
 .cloud-err { margin-top: 0.65em; font-size: 0.86em; color: #c24b46; }
 
-.sc-minimal-panel { max-width: 500px; }
-.sc-minimal-body { display: flex; flex-direction: column; gap: 0.85em; }
-.sc-preview-pane {
-  background: var(--bg-sub); border: 1px solid var(--line); border-radius: 13px;
-  padding: 0.9em; max-height: 52vh; overflow-y: auto; display: flex; justify-content: center;
+/* ══════════════ 沉浸式画廊级分享卡片预览台 ══════════════ */
+.sc-studio-backdrop {
+  background: rgba(12, 18, 21, 0.86);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  padding: 0;
 }
-.sc-preview-pane img { max-width: 100%; height: auto; border-radius: 6px; box-shadow: 0 8px 24px rgba(0,0,0,.12); }
-.sc-theme-strip { display: grid; grid-template-columns: repeat(6, 1fr); gap: 0.38em; }
+.sc-studio-shell {
+  width: 100%;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  padding: calc(12px + env(safe-area-inset-top)) 16px calc(14px + env(safe-area-inset-bottom));
+  box-sizing: border-box;
+}
+.sc-studio-topbar {
+  width: 100%;
+  max-width: 540px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-shrink: 0;
+  padding: 0 4px 8px;
+}
+.sc-studio-hint {
+  font-size: 13px;
+  color: rgba(235, 242, 243, 0.68);
+  letter-spacing: 0.03em;
+}
+.sc-studio-close {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.12);
+  color: #f4f7f7;
+  font-size: 15px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background var(--dur);
+}
+.sc-studio-close:hover { background: rgba(255, 255, 255, 0.24); }
+
+.sc-studio-stage {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 8px 0 16px;
+  overscroll-behavior: contain;
+}
+.sc-studio-stage img {
+  width: min(468px, 91vw);
+  height: auto;
+  border-radius: 10px;
+  box-shadow: 0 24px 68px rgba(0, 0, 0, 0.52), 0 0 0 1px rgba(255, 255, 255, 0.08);
+  margin: auto 0;
+  display: block;
+}
+.sc-studio-stage img[hidden] { display: none; }
+
+.sc-studio-dock {
+  width: 100%;
+  max-width: 520px;
+  flex-shrink: 0;
+  background: rgba(24, 32, 36, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border-radius: 18px;
+  padding: 11px 12px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.35);
+}
+.sc-theme-strip {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 5px;
+}
 .sc-theme-btn {
-  padding: 0.42em 0.25em; border-radius: 8px; border: 1px solid var(--line);
-  background: var(--card); font-size: 0.83em; color: var(--muted);
-  transition: border-color var(--dur), color var(--dur), background var(--dur);
+  padding: 7px 3px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.05);
+  font-size: 12.5px;
+  color: rgba(235, 242, 243, 0.78);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  white-space: nowrap;
+  transition: all var(--dur);
 }
-.sc-theme-btn:hover { color: var(--fg); }
-.sc-theme-btn.is-active { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
-.sc-edit-toggle-row { display: flex; justify-content: center; }
+.sc-theme-btn i {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  flex-shrink: 0;
+}
+.sc-theme-btn:hover { background: rgba(255, 255, 255, 0.12); color: #fff; }
+.sc-theme-btn.is-active {
+  border-color: #79b8be;
+  background: rgba(66, 138, 146, 0.28);
+  color: #ffffff;
+  font-weight: 600;
+}
 .sc-edit-collapse {
-  background: var(--card); border: 1px solid var(--line);
-  border-radius: 11px; padding: 0.7em;
+  background: rgba(15, 21, 24, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 12px;
+  padding: 9px;
 }
-.sc-action-row { display: flex; gap: 0.55em; }
+.sc-edit-collapse .inp {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.16);
+  color: #f2f6f6;
+}
+.sc-edit-collapse select.inp option {
+  background: #1b2428;
+  color: #f2f6f6;
+}
+.sc-action-row { display: flex; gap: 7px; align-items: center; }
+.sc-dock-btn {
+  height: 38px;
+  padding: 0 14px;
+  border-radius: 11px;
+  font-size: 13.5px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  transition: background var(--dur), opacity var(--dur);
+}
+.sc-dock-btn.is-primary {
+  flex: 1;
+  background: #357077;
+  color: #ffffff;
+}
+.sc-dock-btn.is-primary:hover { background: #3f828a; }
+.sc-dock-btn.is-ghost {
+  background: rgba(255, 255, 255, 0.09);
+  color: rgba(240, 246, 247, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+.sc-dock-btn.is-ghost:hover { background: rgba(255, 255, 255, 0.17); color: #fff; }
+.sc-studio-msg {
+  font-size: 12px;
+  color: #93cfd5;
+  text-align: center;
+  min-height: 4px;
+}
+.sc-studio-msg:empty { display: none; }
 .sc-lbl { display: block; font-size: 0.84em; color: var(--muted); margin-bottom: 0.3em; }
 
 /* ══════════════ 卡片内联「相关笔记」回响抽屉 ══════════════ */
@@ -1103,17 +1243,44 @@ mark.rel-kw-hit {
 
   .app-shell, .workspace, .stream-workspace { max-width: 100vw; overflow-x: hidden; }
   .stream-workspace {
-    padding: calc(0.75em + env(safe-area-inset-top)) 0.85em calc(76px + env(safe-area-inset-bottom));
+    padding: calc(0.85em + env(safe-area-inset-top)) 0.85em calc(78px + env(safe-area-inset-bottom));
+  }
+  html.is-kb-open .stream-workspace {
+    padding-bottom: var(--kb-safe-pad, 360px) !important;
+  }
+  html.is-kb-open .mobile-tabbar {
+    display: none !important;
   }
   .zen-topbar { margin-bottom: 0.85em; gap: 0.45em; }
   .tb-right { flex: 1; justify-content: flex-end; min-width: 0; gap: 0.35em; }
   .search-box { flex: 1; max-width: 240px; min-width: 0; }
   .search-inp, .search-inp:focus { width: 100%; padding: 0.34em 0.72em; }
 
-  .composer-card { padding: 0.75em 0.95em 0.7em; margin-bottom: 1.15em; }
+  .composer-card { padding: 0.65em 0.95em 0.8em; margin-bottom: 1.15em; }
   .memo-card { padding: 1.05em 1.1em 1.1em; }
   .memo-ops { opacity: 0.85; }
   .jje-tbtn { min-height: 34px; padding: 0.3em 0.52em; }
+
+  /* 手机端将编辑器工具栏（# / B / 图 / 落笔或保存按钮）置于编辑卡片顶部，彻底杜绝被键盘上方的 ^ v ✓ 配件栏遮挡 */
+  .jje-wrap { display: flex; flex-direction: column; }
+  .jje-toolbar {
+    order: -1;
+    margin-top: 0;
+    margin-bottom: 0.42em;
+    padding-top: 0;
+    padding-bottom: 0.44em;
+    border-top: none;
+    border-bottom: 1px solid color-mix(in srgb, var(--line) 62%, transparent);
+  }
+  html.is-kb-open .jje-wrap.is-compact .jje-rich {
+    max-height: calc(var(--vvh, 400px) - 172px);
+    padding-bottom: 1.8em;
+    overflow-y: auto;
+  }
+
+  .sc-theme-strip { gap: 4px; }
+  .sc-theme-btn { font-size: 11.5px; padding: 6px 2px; gap: 3px; }
+  .sc-theme-btn i { width: 7px; height: 7px; }
 
   .memo-img-grid {
     grid-template-columns: repeat(3, calc((min(100%, 360px) - 12px) / 3));
