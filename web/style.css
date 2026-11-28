@@ -1305,25 +1305,15 @@ mark.rel-kw-hit {
   .search-box { flex: 1; max-width: 260px; min-width: 0; }
   .search-inp, .search-inp:focus { width: 100%; padding: 0.34em 0.72em; }
 
-  .composer-card { padding: 0.65em 0.95em 0.8em; margin-bottom: 1.15em; }
+  .composer-card { padding: 0.78em 0.95em 0.7em; margin-bottom: 1.15em; }
   .memo-card { padding: 1.05em 1.1em 1.1em; }
   .memo-ops { opacity: 0.85; }
   .jje-tbtn { min-height: 34px; padding: 0.3em 0.52em; }
 
-  /* 手机端将编辑器工具栏（# / B / 图 / 落笔或保存按钮）置于编辑卡片顶部，彻底杜绝被键盘上方的 ^ v ✓ 配件栏遮挡 */
-  .jje-wrap { display: flex; flex-direction: column; }
-  .jje-toolbar {
-    order: -1;
-    margin-top: 0;
-    margin-bottom: 0.42em;
-    padding-top: 0;
-    padding-bottom: 0.44em;
-    border-top: none;
-    border-bottom: 1px solid color-mix(in srgb, var(--line) 62%, transparent);
-  }
+  /* 保持原有上输入区、下图标栏布局；弹出软键盘时自动收敛输入区最大高度，使底部工具栏始终悬于 iOS 配件栏上方 */
   html.is-kb-open .jje-wrap.is-compact .jje-rich {
-    max-height: calc(var(--vvh, 400px) - 172px);
-    padding-bottom: 1.8em;
+    max-height: calc(var(--vvh, 385px) - 208px);
+    padding-bottom: 0.4em;
     overflow-y: auto;
   }
 

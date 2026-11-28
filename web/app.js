@@ -925,30 +925,43 @@ window.JingJiApp = (() => {
     }
 
     const q = state.tagSearchQuery.trim().toLowerCase();
-    const sortedRoots = [...rootCounts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'zh-CN'));
-    const filteredRoots = [];
+    const SINK_BOTTOM_ORDER = ['得到', '微信读书', '静读'];
+    const sinkSet = new Set(SINK_BOTTOM_ORDER);
+
+    const sortedRoots = [...rootCounts.entries()].sort((a, b) => {
+      const sa = sinkSet.has(a[0]) ? 1 : 0;
+      const sb = sinkSet.has(b[0]) ? 1 : 0;
+      if (sa !== sb) return sa - sb;
+      if (sa === 1) return SINK_BOTTOM_ORDER.indexOf(a[0]) - SINK_BOTTOM_ORDER.indexOf(b[0]);
+      return b[1] - a[1] || a[0].localeCompare(b[0], 'zh-CN');
+    });
+    const normalFiltered = [];
+    const bottomFiltered = [];
 
     for (const [root, cnt] of sortedRoots) {
       const subs = subMap.get(root) ? [...subMap.get(root).entries()].sort((a, b) => b[1] - a[1]) : [];
       const matchingSubs = q ? subs.filter(([full]) => full.toLowerCase().includes(q)) : subs;
       const rootMatches = !q || root.toLowerCase().includes(q) || matchingSubs.length > 0;
-      if (rootMatches) filteredRoots.push({ root, cnt, subs, matchingSubs });
+      if (rootMatches) {
+        if (sinkSet.has(root)) bottomFiltered.push({ root, cnt, subs, matchingSubs });
+        else normalFiltered.push({ root, cnt, subs, matchingSubs });
+      }
     }
 
-    const needFoldRoots = !q && !state.showAllRootTags && filteredRoots.length > DEFAULT_ROOT_LIMIT;
-    let visibleRoots = needFoldRoots ? filteredRoots.slice(0, DEFAULT_ROOT_LIMIT) : filteredRoots;
+    const needFoldRoots = !q && !state.showAllRootTags && normalFiltered.length > DEFAULT_ROOT_LIMIT;
+    let visibleNormal = needFoldRoots ? normalFiltered.slice(0, DEFAULT_ROOT_LIMIT) : normalFiltered;
 
     if (needFoldRoots && state.filterTag) {
       const activeRootName = state.filterTag.split('/')[0];
-      if (!visibleRoots.some(x => x.root === activeRootName)) {
-        const foundActive = filteredRoots.find(x => x.root === activeRootName);
-        if (foundActive) visibleRoots = [...visibleRoots, foundActive];
+      if (!sinkSet.has(activeRootName) && !visibleNormal.some(x => x.root === activeRootName)) {
+        const foundActive = normalFiltered.find(x => x.root === activeRootName);
+        if (foundActive) visibleNormal = [...visibleNormal, foundActive];
       }
     }
 
     const frag = document.createDocumentFragment();
 
-    for (const { root, cnt, matchingSubs } of visibleRoots) {
+    const appendRootEntry = ({ root, cnt, matchingSubs }) => {
       const hasSubs = matchingSubs.length > 0;
       const isRootExpanded = !!q || state.expandedTagRoots.has(root) || state.filterTag.startsWith(root + '/');
 
@@ -1023,20 +1036,30 @@ window.JingJiApp = (() => {
           frag.appendChild(subMoreBtn);
         }
       }
-    }
+    };
 
-    if (!q && filteredRoots.length > DEFAULT_ROOT_LIMIT) {
+    for (const entry of visibleNormal) appendRootEntry(entry);
+
+    if (!q && normalFiltered.length > DEFAULT_ROOT_LIMIT) {
       const moreBtn = document.createElement('button');
       moreBtn.type = 'button';
       moreBtn.className = 'sb-tag-more-btn';
       moreBtn.textContent = state.showAllRootTags
         ? '收起部分标签 ▴'
-        : `展开其余 ${filteredRoots.length - visibleRoots.length} 个标签 ▾`;
+        : `展开其余 ${normalFiltered.length - visibleNormal.length} 个标签 ▾`;
       moreBtn.onclick = () => {
         state.showAllRootTags = !state.showAllRootTags;
         renderTagTree(activeNotes);
       };
       frag.appendChild(moreBtn);
+    }
+
+    // 得到、微信读书、静读固定沉底在标签列表最下方
+    if (bottomFiltered.length) {
+      const sep = document.createElement('div');
+      sep.style.cssText = 'height:1px;background:color-mix(in srgb, var(--line) 65%, transparent);margin:.42em .45em .35em';
+      frag.appendChild(sep);
+      for (const entry of bottomFiltered) appendRootEntry(entry);
     }
 
     treeEl.appendChild(frag);
@@ -1073,20 +1096,12 @@ window.JingJiApp = (() => {
   }
 
   function renderStreamHeader() {
-    const chip = $('activeFilterChip');
-    if (state.filterTag) {
-      chip.hidden = false;
-      $('activeFilterText').textContent = '#' + state.filterTag;
-    } else if (state.nav !== 'all') {
-      const navLabels = { pinned: '置顶', review: '漫步', trash: '废纸篓（保留30天）' };
-      chip.hidden = false;
-      $('activeFilterText').textContent = navLabels[state.nav] || '';
-    } else {
-      chip.hidden = true;
-    }
-
     $('quickComposerCard').hidden = (state.nav === 'trash' || state.nav === 'review');
-    $('reviewBar').hidden = state.nav !== 'review' || !!state.filterTag;
+  }
+
+  function reshuffleReview() {
+    shuffleReviewNotes();
+    renderStreamList({ resetScroll: true });
   }
 
   function shuffleReviewNotes() {
@@ -1670,13 +1685,6 @@ window.JingJiApp = (() => {
     if ($('btnCollapseSidebarIn')) $('btnCollapseSidebarIn').onclick = () => toggleSidebarCollapse();
     if ($('sidebarBackdrop')) $('sidebarBackdrop').onclick = () => setMobileDrawer(false);
 
-    $('btnClearFilter').onclick = () => {
-      state.filterTag = '';
-      if (state.nav !== 'all') state.nav = 'all';
-      renderAll();
-    };
-    $('btnShuffleReview').onclick = () => { shuffleReviewNotes(); renderStreamList({ resetScroll: true }); };
-
     $('btnToggleTagSec').onclick = () => {
       state.tagSecCollapsed = !state.tagSecCollapsed;
       renderTagTree(state.notes.filter(n => !n.trashed));
@@ -1860,6 +1868,8 @@ window.JingJiApp = (() => {
     jumpToNote: jumpToNoteInStream,
     getNoteLinkLabel,
     setMobileDrawer,
+    isReviewMode: () => state.nav === 'review' && !state.filterTag,
+    reshuffleReview,
     canOcr: () => state.isLocal,
   };
 })();
