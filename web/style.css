@@ -826,9 +826,10 @@ mark.jj-search-hit { background: rgba(235, 196, 92, 0.48); border-radius: 3px; }
   .stream-workspace {
     padding: calc(0.75em + env(safe-area-inset-top)) 0.85em calc(76px + env(safe-area-inset-bottom));
   }
-  .zen-topbar { margin-bottom: 0.85em; gap: 0.4em; }
+  .zen-topbar { margin-bottom: 0.85em; gap: 0.45em; }
+  .zen-poetic-meta { font-size: 0.8em; overflow: hidden; text-overflow: ellipsis; }
   .tb-right { flex: 1; justify-content: flex-end; min-width: 0; gap: 0.35em; }
-  .search-box { flex: 1; max-width: 190px; min-width: 0; }
+  .search-box { flex: 1; max-width: 175px; min-width: 0; }
   .search-inp, .search-inp:focus { width: 100%; padding: 0.34em 0.72em; }
 
   .composer-card { padding: 0.75em 0.95em 0.7em; margin-bottom: 1.15em; }
