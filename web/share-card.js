@@ -232,9 +232,9 @@ window.JingJiShareCard = (() => {
       ctx.fillRect(pad, 70, 36, 3);
       ctx.font = `19px ${SANS}`;
       ctx.fillStyle = pal.muted;
-      ctx.fillText('静 记   /   思 考 手 札', pad + 54, 80);
+      ctx.fillText('无 念   /   随 起 随 记', pad + 54, 80);
       ctx.textAlign = 'right';
-      ctx.fillText('JINGJI NOTES', W - pad, 80);
+      ctx.fillText('WU NIAN', W - pad, 80);
       ctx.textAlign = 'left';
       ctx.font = '144px Georgia, serif';
       ctx.fillStyle = pal.accent;
@@ -294,11 +294,11 @@ window.JingJiShareCard = (() => {
       for (let i = 0; i < 3; i++) { ctx.moveTo(pad + 10 + i * 9, ruleY); ctx.lineTo(pad + i * 9, ruleY - 8); }
       ctx.stroke();
       ctx.strokeStyle = '#a64d3c'; ctx.lineWidth = 1.5; ctx.strokeRect(pad, ruleY + 25, 34, 34);
-      ctx.fillStyle = '#a64d3c'; ctx.font = `23px ${SERIF}`; ctx.fillText('记', pad + 5, ruleY + 51);
+      ctx.fillStyle = '#a64d3c'; ctx.font = `23px ${SERIF}`; ctx.fillText('无', pad + 5, ruleY + 51);
     } else {
       ctx.fillStyle = pal.muted;
       ctx.font = `20px ${SANS}`;
-      ctx.fillText(special ? '静 记' : '一 念 之 间', pad, ruleY + 48);
+      ctx.fillText(special ? '无 念' : '心 无 挂 碍', pad, ruleY + 48);
     }
 
     ctx.fillStyle = pal.muted;
@@ -406,7 +406,7 @@ window.JingJiShareCard = (() => {
       prevImg.hidden = false;
       const dl = document.getElementById('btnScDownload');
       dl.href = curUrl;
-      dl.download = `静记卡片-${Date.now().toString().slice(-6)}.png`;
+      dl.download = `无念卡片-${Date.now().toString().slice(-6)}.png`;
       statusEl.textContent = `${canvas.width} × ${canvas.height} px · 高清原图就绪`;
     } catch (e) {
       prevImg.hidden = true;
@@ -452,7 +452,7 @@ window.JingJiShareCard = (() => {
       shareBtn.onclick = async () => {
         if (!curBlob) return;
         try {
-          await navigator.share({ files: [new File([curBlob], '静记卡片.png', { type: 'image/png' })] });
+          await navigator.share({ files: [new File([curBlob], '无念卡片.png', { type: 'image/png' })] });
         } catch { }
       };
     }

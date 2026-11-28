@@ -1138,7 +1138,7 @@ window.JingJiCloud = (() => {
           <div class="cloud-card">
             <div class="cloud-badge is-warn">未绑定云盘 · 当前为本机离线模式</div>
             <p class="muted" style="margin:.6em 0 1em;line-height:1.7">
-              请打开电脑上的 <b>静记 → ☁ 已同步</b>，用手机相机扫二维码（或粘贴 <code>JJP1.</code> 配对码）即可双向联动：
+              请打开电脑上的 <b>无念 → ☁ 已同步</b>，用手机相机扫二维码（或粘贴 <code>JJP1.</code> 配对码）即可双向联动：
             </p>
             <textarea id="inpPairCode" class="inp" rows="3" placeholder="在此粘贴 JJP1. 开头的配对码…"></textarea>
             <div style="display:flex;gap:.6em;margin-top:.9em">
@@ -1166,7 +1166,7 @@ window.JingJiCloud = (() => {
 
       body.innerHTML = `
         <div class="cloud-card">
-          <div class="cloud-badge is-ok">✓ 已连接 Google 云盘 · 静记同步库</div>
+          <div class="cloud-badge is-ok">✓ 已连接 Google 云盘 · 无念同步</div>
           <div class="cloud-kv" style="margin-top:.8em">
             <div><span>绑定账号</span><b>${auth.em || 'Google Drive 已授权'}</b></div>
             <div><span>最近同步</span><b>${fmtTime(st.lastSyncAt)}</b></div>
@@ -1257,7 +1257,7 @@ window.JingJiCloud = (() => {
             </div>
             <div class="cloud-pair-row" style="margin-top:.55em">
               <button type="button" class="btn tiny" id="btnCopyPairCode">📋 复制手动配对码</button>
-              <a class="btn ghost tiny" href="./api/cloud/pwa-bundle" download="jingji-mobile-pwa.zip" style="text-decoration:none">下载站点 ZIP</a>
+              <a class="btn ghost tiny" href="./api/cloud/pwa-bundle" download="wunian-mobile-pwa.zip" style="text-decoration:none">下载站点 ZIP</a>
             </div>
           </div>
         </div>

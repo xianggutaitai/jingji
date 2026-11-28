@@ -71,7 +71,7 @@ window.JingJiToast = (() => {
       if (armed && window.JingJiCloud?.syncNow) {
         ind.style.height = '44px';
         ind.style.opacity = '1';
-        ind.firstElementChild.textContent = '↻ 正在同步静记同步库…';
+        ind.firstElementChild.textContent = '↻ 正在与云端同步…';
         try {
           const r = await window.JingJiCloud.syncNow();
           if (r && r.ok) {

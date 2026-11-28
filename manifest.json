@@ -1,7 +1,7 @@
 {
-  "name": "静记",
-  "short_name": "静记",
-  "description": "私享速记与长文笔记 · Google 云盘双向同步与离线可用",
+  "name": "无念",
+  "short_name": "无念",
+  "description": "无念 · 随起随记，心无挂碍 · Google 云盘双向同步与离线可用",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
