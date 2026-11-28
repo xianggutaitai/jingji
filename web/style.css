@@ -171,7 +171,7 @@ html[data-theme="black"] .btn:not(.ghost) { color: #0e1416; }
 
 /* ══════════════ Flomo 式可伸缩左侧静谧边栏 ══════════════ */
 .sidebar {
-  width: clamp(248px, 15.8em, 304px); flex-shrink: 0;
+  width: clamp(258px, 16.2em, 308px); flex-shrink: 0;
   background: var(--bg-sub);
   border-right: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
   display: flex; flex-direction: column;
@@ -198,25 +198,25 @@ html[data-theme="black"] .btn:not(.ghost) { color: #0e1416; }
 
 .sb-brand {
   display: flex; align-items: center; justify-content: space-between;
-  padding: 0 0.35em 1.25em;
+  gap: 0.4em; padding: 0 0.25em 1.25em; flex-wrap: nowrap;
 }
 .sb-logo {
-  display: flex; align-items: center; gap: 0.62em; cursor: pointer;
+  display: flex; align-items: center; gap: 0.52em; cursor: pointer; flex-shrink: 0; white-space: nowrap;
 }
 .sb-logo-img {
-  width: 28px; height: 28px; border-radius: 7.5px;
+  width: 27px; height: 27px; border-radius: 7px; flex-shrink: 0;
   box-shadow: 0 1px 4px rgba(0,0,0,.07);
 }
 .sb-brand-name {
-  font-size: 1.18em; font-weight: 600; letter-spacing: 0.18em; color: var(--fg);
+  font-size: 1.14em; font-weight: 600; letter-spacing: 0.14em; color: var(--fg); white-space: nowrap;
 }
-.sb-brand-tools { display: flex; align-items: center; gap: 0.25em; }
+.sb-brand-tools { display: flex; align-items: center; gap: 0.18em; flex-shrink: 0; }
 
 .cloud-pill {
-  display: inline-flex; align-items: center; gap: 0.38em;
-  padding: 0.24em 0.62em; border-radius: 99px;
+  display: inline-flex; align-items: center; gap: 0.34em;
+  padding: 0.22em 0.56em; border-radius: 99px; white-space: nowrap; flex-shrink: 0;
   background: color-mix(in srgb, var(--card) 75%, transparent);
-  border: 1px solid var(--line); font-size: 0.78em; color: var(--muted);
+  border: 1px solid var(--line); font-size: 0.77em; color: var(--muted);
   transition: border-color var(--dur), color var(--dur);
 }
 .cloud-pill:hover { border-color: var(--accent); color: var(--fg); }
