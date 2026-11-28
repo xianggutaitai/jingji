@@ -36,6 +36,9 @@ window.JingJiApp = (() => {
     searchQuery: '',
     editingMemoId: '',
     expandedMemos: new Set(),
+    expandedRelatedIds: new Set(),
+    expandedRelFullSet: new Set(),
+    expandedRelMoreIds: new Set(),
     reviewSeedIds: [],
     sbCollapsed: false,
     streamFilteredCache: [],
@@ -87,45 +90,68 @@ window.JingJiApp = (() => {
     });
   }
 
-  /* ══════════════════════ 相关笔记（本地 TF-IDF 语义词元 + 标签共鸣引擎） ══════════════════════ */
+  /* ══════════════════════ 相关笔记（Intl.Segmenter 真实分词 + 跨期共鸣摘录引擎） ══════════════════════ */
+  const zhSegmenter = typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function'
+    ? new Intl.Segmenter('zh-CN', { granularity: 'word' })
+    : null;
+
   const CJK_STOP_CHARS = new Set('的了是在有我和你他她它这那也就都而及与或但把被让给从向到于为以着过得地之其者所乃且则若虽因于对将并更最很太真只还又再才总已曾正去来上下里外中大小多少好坏高低长短新旧');
   const CJK_STOP_WORDS = new Set([
     '因为', '所以', '如果', '可以', '觉得', '自己', '什么', '没有', '一个', '不是', '就是', '我们', '他们',
     '你们', '时候', '问题', '这个', '那个', '这样', '那样', '怎么', '如何', '为什么', '可能', '应该', '需要',
     '非常', '特别', '其实', '而且', '或者', '不过', '但是', '虽然', '然后', '之后', '之前', '已经', '开始',
-    '出来', '起来', '下来', '进去', '出来', '来自', '原文', '微信读书', '静读', '电子书', '得到'
+    '出来', '起来', '下来', '进去', '来自', '原文', '微信读书', '静读', '电子书', '得到', '今天', '现在',
+    '还是', '只是', '一定', '一直', '一些', '一点', '一样', '一般', '不能', '不会', '不要', '知道', '看到',
+    '发现', '成为', '通过', '对于', '关于', '以及', '比如', '例如', '因此', '于是', '甚至', '尤其', '几乎',
+    '所有', '任何', '很多', '许多', '这种', '那种', '事情', '东西', '地方', '方面', '部分', '过程', '结果'
   ]);
+  const EN_STOP_WORDS = new Set([
+    'the', 'and', 'for', 'that', 'this', 'with', 'from', 'are', 'was', 'were', 'not', 'you', 'but', 'have',
+    'has', 'had', 'will', 'can', 'all', 'one', 'out', 'who', 'what', 'when', 'where', 'how', 'why', 'into',
+    'more', 'some', 'than', 'then', 'them', 'they', 'their', 'there', 'about', 'just', 'like', 'only', 'also'
+  ]);
+  const CONTAINER_TAGS = new Set(['得到', '微信读书', '静读', '置顶', 'flomo置顶外脑解放', '最近待看', '使用指南']);
 
   function extractSemanticTokens(note) {
     const raw = String(note.content || '')
       .replace(/!\[[^\]]*\]\([^)]+\)/g, ' ')
-      .replace(/\[[^\]]*\]\([^)]+\)/g, ' ')
+      .replace(/\[([^\]]*)\]\([^)]+\)/g, ' $1 ')
       .replace(/——《[^》\n]+》/g, ' ')
-      .replace(/#[^\s#]+/g, ' ');
+      .replace(/(?:^|\s)#[^\s#]+/g, ' ');
     const freq = new Map();
     const bump = (tok, w = 1) => { if (tok) freq.set(tok, (freq.get(tok) || 0) + w); };
 
-    // 1. 英文术语与数字概念
+    // 1. 英文术语概念（>=3字母）
     for (const m of raw.matchAll(/[a-zA-Z][a-zA-Z0-9_-]{2,24}/g)) {
       const w = m[0].toLowerCase();
-      if (!['the', 'and', 'for', 'that', 'this', 'with', 'from', 'are', 'was', 'not', 'you', 'but', 'have'].includes(w)) {
-        bump(w, 2.2);
-      }
+      if (!EN_STOP_WORDS.has(w) && !/^\d+$/.test(w)) bump(w, 2.2);
     }
-    // 2. 书名号与引号内的专有概念加权
+    // 2. 书名号与引号内的核心专有概念（高权重）
     for (const m of raw.matchAll(/[《“「]([^》”」\n]{2,10})[》”」]/g)) {
       const phrase = m[1].trim();
-      if (phrase && !CJK_STOP_WORDS.has(phrase)) bump(phrase, 3.0);
+      if (phrase && /^[\u4e00-\u9fffA-Za-z0-9]+$/.test(phrase) && !CJK_STOP_WORDS.has(phrase)) {
+        bump(phrase, 3.0);
+      }
     }
-    // 3. 中文连续双字词元（过滤虚词边界，保留实义概念对）
-    for (const seg of raw.matchAll(/[\u4e00-\u9fff]{2,32}/g)) {
-      const s = seg[0];
-      for (let i = 0; i < s.length - 1; i++) {
-        const c1 = s[i], c2 = s[i + 1];
-        if (CJK_STOP_CHARS.has(c1) || CJK_STOP_CHARS.has(c2)) continue;
-        const bg = c1 + c2;
-        if (CJK_STOP_WORDS.has(bg)) continue;
-        bump(bg, 1.0);
+    // 3. 原生词典级中文分词（杜绝“量训/散摊”这类跨词残片）
+    if (zhSegmenter) {
+      for (const seg of zhSegmenter.segment(raw)) {
+        if (!seg.isWordLike) continue;
+        const w = seg.segment.trim();
+        if (!/^[\u4e00-\u9fff]{2,8}$/.test(w)) continue;
+        if (CJK_STOP_WORDS.has(w)) continue;
+        if (w.length === 2 && (CJK_STOP_CHARS.has(w[0]) || CJK_STOP_CHARS.has(w[1]))) continue;
+        bump(w, w.length >= 3 ? 1.8 : 1.15);
+      }
+    } else {
+      for (const seg of raw.matchAll(/[\u4e00-\u9fff]{2,32}/g)) {
+        const s = seg[0];
+        for (let i = 0; i < s.length - 1; i++) {
+          const c1 = s[i], c2 = s[i + 1];
+          if (CJK_STOP_CHARS.has(c1) || CJK_STOP_CHARS.has(c2)) continue;
+          const bg = c1 + c2;
+          if (!CJK_STOP_WORDS.has(bg)) bump(bg, 1.0);
+        }
       }
     }
     return freq;
@@ -147,24 +173,31 @@ window.JingJiApp = (() => {
     return active;
   }
 
+  function getNoteBookName(note) {
+    const m = String(note.content || '').match(/——(《[^》\n]+》)\s*$/);
+    if (m) return m[1];
+    const bTag = (note.tags || []).find(t => /^(?:静读|微信读书|得到)\/(.+)/.test(t));
+    if (bTag) return `《${bTag.split('/').slice(1).join('/')}》`;
+    return '';
+  }
+
   function findRelatedNotes(targetNote, limit = 10) {
     const active = ensureRelatedIndex();
     const N = Math.max(1, active.length);
     const { df, noteTokens } = relIndexCache;
     const qTf = noteTokens.get(targetNote.id) || extractSemanticTokens(targetNote);
-    const qTags = new Set(targetNote.tags || []);
-    const qRoots = new Set([...qTags].map(t => t.split('/')[0]));
+    const qTags = new Set((targetNote.tags || []).filter(t => !CONTAINER_TAGS.has(t)));
+    const qBook = getNoteBookName(targetNote);
 
-    // 选出目标笔记最具区分度的前 28 个核心概念词元
     const qWeighted = [];
     for (const [tok, cnt] of qTf.entries()) {
       const docFreq = df.get(tok) || 1;
-      if (docFreq > N * 0.18) continue; // 忽略在超过 18% 笔记中都出现的泛词
+      if (docFreq > N * 0.14) continue;
       const idf = Math.log(1 + N / docFreq);
-      qWeighted.push([tok, idf * (1 + Math.log(cnt))]);
+      qWeighted.push([tok, idf * (1 + 0.65 * Math.log(cnt))]);
     }
     qWeighted.sort((a, b) => b[1] - a[1]);
-    const topQueryTerms = qWeighted.slice(0, 28);
+    const topQueryTerms = qWeighted.slice(0, 24);
 
     const scored = [];
     const bookCap = new Map();
@@ -173,53 +206,61 @@ window.JingJiApp = (() => {
     for (const cand of active) {
       if (cand.id === targetNote.id) continue;
       let score = 0;
-      const matchedTerms = [];
+      const hitPairs = [];
       let linkedRef = false;
       const candRaw = String(cand.content || '');
       if (targetRaw.includes(`#note/${cand.id}`) || candRaw.includes(`#note/${targetNote.id}`)) {
-        score += 60;
+        score += 80;
         linkedRef = true;
       }
       const cTf = noteTokens.get(cand.id);
 
       if (cTf && topQueryTerms.length) {
-        let normFactor = Math.sqrt(Math.max(6, cTf.size));
+        // 对超长杂烩笔记施加更强长度惩罚，优先命中聚焦度高的精华思考
+        const normFactor = Math.pow(Math.max(5, cTf.size), 0.62);
         for (const [tok, qw] of topQueryTerms) {
           const cCnt = cTf.get(tok);
           if (cCnt) {
             const idf = Math.log(1 + N / (df.get(tok) || 1));
-            score += (qw * idf * (1 + 0.4 * Math.log(cCnt))) / normFactor;
-            if (matchedTerms.length < 3) matchedTerms.push(tok);
+            const contrib = (qw * idf * (1 + 0.35 * Math.log(cCnt))) / normFactor;
+            score += contrib;
+            hitPairs.push([tok, contrib]);
           }
         }
       }
 
+      hitPairs.sort((a, b) => b[1] - a[1]);
+      const matchedTerms = hitPairs.slice(0, 3).map(x => x[0]);
+
       let sharedTag = '';
       for (const tg of (cand.tags || [])) {
+        if (CONTAINER_TAGS.has(tg)) continue;
         if (qTags.has(tg)) {
-          // 同标签加分适度克制，优先让真正内容思想共鸣的跨书笔记浮出水面
-          score += tg.includes('/') ? 2.6 : 3.8;
-          if (!sharedTag) sharedTag = '#' + tg;
-        } else if (qRoots.has(tg.split('/')[0]) && !['得到', '微信读书', '静读', '置顶'].includes(tg.split('/')[0])) {
-          score += 1.4;
+          score += tg.includes('/') ? 2.2 : 3.4;
+          if (!sharedTag) sharedTag = '#' + tg.split('/').pop();
         }
       }
 
-      if (score >= 2.2) {
-        scored.push({ note: cand, score, matchedTerms, sharedTag, linkedRef });
+      // 若来自不同书或个人随记且存在真实思想词共鸣，给予跨源启发加成
+      const cBook = getNoteBookName(cand);
+      if (matchedTerms.length >= 2 && (!qBook || cBook !== qBook)) {
+        score *= 1.18;
+      }
+
+      if (linkedRef || (matchedTerms.length >= 1 && score >= 3.2) || (sharedTag && score >= 4.2)) {
+        scored.push({ note: cand, score, matchedTerms, sharedTag, linkedRef, bookName: cBook });
       }
     }
 
     scored.sort((a, b) => b.score - a.score || (b.note.ct || 0) - (a.note.ct || 0));
 
-    // 多样性保护：同一本书最多取 4 条，避免整屏全是同一本书的相邻段落
+    // 多样性控制：同一本书最多取 2 条，让跨书与个人随记充分浮现
     const picked = [];
     for (const item of scored) {
-      const bookTag = (item.note.tags || []).find(t => t.includes('/')) || '';
-      if (bookTag) {
-        const used = bookCap.get(bookTag) || 0;
-        if (used >= 4) continue;
-        bookCap.set(bookTag, used + 1);
+      if (item.bookName && !item.linkedRef) {
+        const used = bookCap.get(item.bookName) || 0;
+        if (used >= 2) continue;
+        bookCap.set(item.bookName, used + 1);
       }
       picked.push(item);
       if (picked.length >= limit) break;
@@ -227,104 +268,166 @@ window.JingJiApp = (() => {
     return picked;
   }
 
-  function openRelatedModal(targetNote) {
-    const modal = $('relatedModal');
-    const body = $('relatedModalBody');
-    modal.hidden = false;
+  function fmtEchoDate(ms) {
+    const t = Number(ms || 0);
+    if (!t) return '';
+    const d = new Date(t);
+    const now = new Date();
+    const p = v => String(v).padStart(2, '0');
+    if (d.getFullYear() === now.getFullYear()) return `${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+  }
 
-    const results = findRelatedNotes(targetNote, 10);
-    const cleanSrc = String(targetNote.content || '')
-      .replace(/!\[[^\]]*\]\([^)]+\)/g, '[图片]')
-      .replace(/^\s*#{1,4}\s+/gm, '')
-      .replace(/\*\*([^*]+)\*\*/g, '$1')
-      .replace(/==([^=]+)==/g, '$1')
-      .replace(/~~([^~]+)~~/g, '$1')
-      .replace(/`([^`]+)`/g, '$1')
-      .replace(/\s+/g, ' ')
+  function highlightTermsHtml(plainStr, terms) {
+    let html = esc(plainStr);
+    const valid = (terms || []).filter(t => t && t.length >= 2).sort((a, b) => b.length - a.length);
+    if (!valid.length) return html;
+    const pattern = valid.map(t => esc(t).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+    if (!pattern) return html;
+    const re = new RegExp(`(${pattern})`, 'gi');
+    return html.replace(re, '<mark class="rel-kw-hit">$1</mark>');
+  }
+
+  function buildResonantSnippet(note, matchedTerms, isFullExpanded) {
+    let body = String(note.content || '')
+      .replace(/!\[[^\]]*\]\([^)]+\)/g, '[配图] ')
+      .replace(/\n*——《[^》\n]+》\s*$/, '')
+      .replace(/<!--[\s\S]*?-->/g, '')
       .trim();
-    const srcPreview = cleanSrc.slice(0, 110);
 
-    if (!results.length) {
-      body.innerHTML = `
-        <div class="rel-source-box">${esc(srcPreview)}</div>
-        <div class="muted" style="text-align:center;padding:2.2em 1em">暂未寻得明显共鸣的过往笔记</div>
-      `;
-      return;
+    if (isFullExpanded) {
+      const parsed = window.JingJiMarkdown.splitMediaAndRenderCard(body, matchedTerms[0] || '');
+      return { html: parsed.bodyHtml, isExcerpted: false, canCollapse: body.length > 165 };
     }
 
-    const cardsHtml = results.map(({ note, matchedTerms, sharedTag, linkedRef }) => {
-      const reason = linkedRef
-        ? '🔗 笔记引用'
-        : (matchedTerms.length ? `共鸣：${matchedTerms.slice(0, 2).join(' · ')}` : (sharedTag || '相关主题'));
-      const highlightKw = matchedTerms[0] || '';
-      const parsed = window.JingJiMarkdown.splitMediaAndRenderCard(note.content || '', highlightKw);
-      const isLongRel = parsed.plainLen > 140 || parsed.lineCount >= 6;
-      const tagsHtml = (note.tags || []).slice(0, 3).map(t => `<span class="jj-tag-chip" data-rel-tag="${esc(t)}">#${esc(t)}</span>`).join(' ');
+    // 清理行首孤立标签行，让正文摘录干净纯粹
+    const paras = body
+      .split(/\n+/)
+      .map(ln => ln.replace(/(?:^|\s)#[^\s#，。；：！？、]+/g, ' ').replace(/^\s*#{1,4}\s+/, '').replace(/\*\*([^*]+)\*\*/g, '$1').replace(/==([^=]+)==/g, '$1').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/\s+/g, ' ').trim())
+      .filter(Boolean);
+
+    const joined = paras.join('  ');
+    if (joined.length <= 155 && paras.length <= 3) {
+      const pHtml = paras.map(p => `<p>${highlightTermsHtml(p, matchedTerms)}</p>`).join('');
+      return { html: pHtml || `<span class="muted">（图片笔记）</span>`, isExcerpted: false, canCollapse: false };
+    }
+
+    // 定位包含最多共鸣词的段落，围绕核心语境截取而非盲目截取开头
+    let bestIdx = 0;
+    let bestHits = -1;
+    paras.forEach((p, idx) => {
+      const pLow = p.toLowerCase();
+      let hits = 0;
+      for (const kw of matchedTerms) {
+        if (kw && pLow.includes(kw.toLowerCase())) hits += 2;
+      }
+      if (hits > bestHits) { bestHits = hits; bestIdx = idx; }
+    });
+
+    let windowTxt = paras[bestIdx] || joined;
+    if (windowTxt.length < 75 && paras[bestIdx + 1]) windowTxt += '  ' + paras[bestIdx + 1];
+    else if (windowTxt.length < 75 && bestIdx > 0) windowTxt = paras[bestIdx - 1] + '  ' + windowTxt;
+
+    let prefixEllip = bestIdx > 0;
+    let suffixEllip = bestIdx < paras.length - 1;
+
+    if (windowTxt.length > 160) {
+      let cutStart = 0;
+      const firstKw = matchedTerms.find(k => windowTxt.toLowerCase().includes(k.toLowerCase()));
+      if (firstKw) {
+        const pos = windowTxt.toLowerCase().indexOf(firstKw.toLowerCase());
+        if (pos > 65) {
+          cutStart = Math.max(0, pos - 42);
+          prefixEllip = true;
+        }
+      }
+      if (cutStart + 150 < windowTxt.length) suffixEllip = true;
+      windowTxt = windowTxt.slice(cutStart, cutStart + 150).trim();
+    }
+
+    const finalTxt = `${prefixEllip ? '…' : ''}${windowTxt}${suffixEllip ? '…' : ''}`;
+    return {
+      html: `<p>${highlightTermsHtml(finalTxt, matchedTerms)}<span class="rel-expand-hint">展开</span></p>`,
+      isExcerpted: true,
+      canCollapse: false,
+    };
+  }
+
+  function buildRelatedDrawerHtml(targetNote) {
+    const allResults = findRelatedNotes(targetNote, 12);
+    const showAll = state.expandedRelMoreIds.has(targetNote.id);
+    const visible = showAll ? allResults : allResults.slice(0, 5);
+    const dualCircleSvg = '<svg class="zen-ico" viewBox="0 0 24 24"><circle cx="9.5" cy="12" r="5.5"/><circle cx="14.5" cy="12" r="5.5"/></svg>';
+
+    if (!allResults.length) {
       return `
-        <div class="rel-card" data-rel-id="${esc(note.id)}">
-          <div class="rel-card-head">
-            <div style="display:flex;align-items:center;gap:.55em">
-              <span>${esc(fmtRelTime(note.ct || note.mt))}</span>
-              <span class="rel-reason-pill">${esc(reason)}</span>
+        <div class="memo-related-drawer" data-rel-owner="${esc(targetNote.id)}">
+          <div class="rel-drawer-head">
+            <span class="rel-drawer-title">${dualCircleSvg}<span>相关笔记</span></span>
+            <button type="button" class="rel-drawer-close" data-act="close-related">收起 ▴</button>
+          </div>
+          <div class="muted" style="font-size:.86em;padding:.5em .2em .2em">暂未在过往笔记中寻得明显思想共鸣</div>
+        </div>
+      `;
+    }
+
+    const itemsHtml = visible.map(({ note, matchedTerms, sharedTag, linkedRef, bookName }) => {
+      const fullKey = `${targetNote.id}:${note.id}`;
+      const isFull = state.expandedRelFullSet.has(fullKey);
+      const snip = buildResonantSnippet(note, matchedTerms, isFull);
+
+      let badgeHtml = '';
+      if (linkedRef) {
+        badgeHtml = `<span class="rel-kw-pill">🔗 引用关联</span>`;
+      } else if (matchedTerms.length) {
+        badgeHtml = `<span class="rel-kw-pill">${esc(matchedTerms.slice(0, 2).join(' · '))}</span>`;
+      } else if (sharedTag) {
+        badgeHtml = `<span class="rel-kw-pill">${esc(sharedTag)}</span>`;
+      }
+
+      const sourceLabel = bookName || ((note.tags || []).find(t => !CONTAINER_TAGS.has(t)) ? '#' + (note.tags || []).find(t => !CONTAINER_TAGS.has(t)) : '');
+      const sourceHtml = sourceLabel ? `<span class="rel-book-pill">${esc(sourceLabel)}</span>` : '';
+
+      return `
+        <div class="rel-echo-item" data-rel-id="${esc(note.id)}">
+          <div class="rel-echo-meta">
+            <div class="rel-echo-meta-left">
+              <span class="rel-echo-date">${esc(fmtEchoDate(note.ct || note.mt))}</span>
+              ${badgeHtml}
+              ${sourceHtml}
             </div>
-            <div class="rel-card-ops">
-              <button type="button" class="memo-op-btn" data-rel-act="jump">定位</button>
-              <button type="button" class="memo-op-btn" data-rel-act="share" title="分享卡片">
-                <svg class="zen-ico" viewBox="0 0 24 24"><path d="M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7M16 6l-4-4-4 4M12 2v13"/></svg>
-              </button>
-              <button type="button" class="memo-op-btn" data-rel-act="copy">复制</button>
+            <div class="rel-echo-ops">
+              <button type="button" class="memo-op-btn" data-rel-act="cite" title="复制此笔记的超链接">引用</button>
+              <button type="button" class="memo-op-btn" data-rel-act="jump" title="跳转定位至该笔记">定位 ↗</button>
             </div>
           </div>
-          <div class="jj-prose rel-prose${isLongRel ? ' is-folded' : ''}" style="font-size:.94em">${parsed.bodyHtml}</div>
-          ${tagsHtml ? `<div class="memo-tags-foot">${tagsHtml}</div>` : ''}
+          <div class="jj-prose rel-echo-snippet" data-rel-act="toggle-snip" title="${snip.isExcerpted ? '点击展开完整内容' : (snip.canCollapse ? '点击收起摘录' : '')}">${snip.html}</div>
         </div>
       `;
     }).join('');
 
-    body.innerHTML = `
-      <div class="rel-source-box">${esc(srcPreview)}${cleanSrc.length > 110 ? '…' : ''}</div>
-      <div class="rel-list">${cardsHtml}</div>
-    `;
+    const moreBtnHtml = (!showAll && allResults.length > 5)
+      ? `<div class="rel-more-btn-wrap"><button type="button" class="sb-link-btn" data-act="more-related">展开其余 ${allResults.length - 5} 则相关笔记 ▾</button></div>`
+      : '';
 
-    body.onclick = async e => {
-      const nlink = e.target.closest('a.jj-note-link');
-      if (nlink) {
-        e.preventDefault();
-        modal.hidden = true;
-        jumpToNoteInStream(nlink.getAttribute('data-note-id'), { fromNoteId: targetNote.id });
-        return;
-      }
-      const foldedEl = e.target.closest('.rel-prose.is-folded');
-      if (foldedEl && !e.target.closest('a, button, [data-rel-tag]')) {
-        foldedEl.classList.remove('is-folded');
-        return;
-      }
-      const tagEl = e.target.closest('[data-rel-tag]');
-      if (tagEl) {
-        modal.hidden = true;
-        state.nav = 'all';
-        state.filterTag = tagEl.dataset.relTag;
-        renderAll();
-        return;
-      }
-      const actBtn = e.target.closest('[data-rel-act]');
-      if (!actBtn) return;
-      const rCard = actBtn.closest('.rel-card');
-      const rNote = state.notes.find(x => x.id === rCard?.dataset.relId);
-      if (!rNote) return;
-      const act = actBtn.dataset.relAct;
-      if (act === 'copy') {
-        await navigator.clipboard.writeText(rNote.content || '');
-        actBtn.textContent = '已复制';
-        setTimeout(() => { actBtn.textContent = '复制'; }, 1000);
-      } else if (act === 'share') {
-        modal.hidden = true;
-        window.JingJiShareCard?.open(rNote);
-      } else if (act === 'jump') {
-        modal.hidden = true;
-        jumpToNoteInStream(rNote.id, { fromNoteId: targetNote.id });
-      }
-    };
+    return `
+      <div class="memo-related-drawer" data-rel-owner="${esc(targetNote.id)}">
+        <div class="rel-drawer-head">
+          <span class="rel-drawer-title">${dualCircleSvg}<span>相关笔记</span><span class="rel-drawer-cnt">· ${allResults.length} 则</span></span>
+          <button type="button" class="rel-drawer-close" data-act="close-related">收起 ▴</button>
+        </div>
+        <div class="rel-echo-list">${itemsHtml}</div>
+        ${moreBtnHtml}
+      </div>
+    `;
+  }
+
+  function refreshCardRelatedDrawer(card, note) {
+    if (!card || !note) return;
+    card.querySelector('.memo-related-drawer')?.remove();
+    if (state.expandedRelatedIds.has(note.id)) {
+      card.insertAdjacentHTML('beforeend', buildRelatedDrawerHtml(note));
+    }
   }
 
   function getNoteLinkLabel(nid) {
@@ -1111,6 +1214,7 @@ window.JingJiApp = (() => {
       ` : ''}
       ${imgGridHtml}
       ${extraTagsHtml}
+      ${state.expandedRelatedIds.has(n.id) ? buildRelatedDrawerHtml(n) : ''}
     `;
 
     if (!n.trashed) {
@@ -1291,6 +1395,27 @@ window.JingJiApp = (() => {
       const zoomImg = e.target.closest('img.jj-zoomable, img.jj-inline-img');
       if (zoomImg) { openLightbox([zoomImg.getAttribute('src') || zoomImg.src], 0); return; }
 
+      const relActEl = e.target.closest('[data-rel-act]');
+      if (relActEl) {
+        const echoItem = relActEl.closest('.rel-echo-item');
+        const rNote = state.notes.find(x => x.id === echoItem?.dataset.relId);
+        if (!rNote) return;
+        const rAct = relActEl.dataset.relAct;
+        if (rAct === 'jump') {
+          jumpToNoteInStream(rNote.id, { fromNoteId: n.id });
+        } else if (rAct === 'cite') {
+          await copyNoteLink(rNote);
+          relActEl.textContent = '已复制';
+          setTimeout(() => { relActEl.textContent = '引用'; }, 1100);
+        } else if (rAct === 'toggle-snip' && !e.target.closest('a, button')) {
+          const fullKey = `${n.id}:${rNote.id}`;
+          if (state.expandedRelFullSet.has(fullKey)) state.expandedRelFullSet.delete(fullKey);
+          else state.expandedRelFullSet.add(fullKey);
+          refreshCardRelatedDrawer(card, n);
+        }
+        return;
+      }
+
       const actEl = e.target.closest('[data-act]');
       if (!actEl) return;
       const act = actEl.dataset.act;
@@ -1329,7 +1454,16 @@ window.JingJiApp = (() => {
       } else if (act === 'copy-link') {
         await copyNoteLink(n);
       } else if (act === 'related-notes') {
-        openRelatedModal(n);
+        if (state.expandedRelatedIds.has(n.id)) state.expandedRelatedIds.delete(n.id);
+        else state.expandedRelatedIds.add(n.id);
+        refreshCardRelatedDrawer(card, n);
+      } else if (act === 'close-related') {
+        state.expandedRelatedIds.delete(n.id);
+        state.expandedRelMoreIds.delete(n.id);
+        refreshCardRelatedDrawer(card, n);
+      } else if (act === 'more-related') {
+        state.expandedRelMoreIds.add(n.id);
+        refreshCardRelatedDrawer(card, n);
       } else if (act === 'history') {
         openHistoryModal(n);
       } else if (act === 'pin') {
@@ -1420,6 +1554,7 @@ window.JingJiApp = (() => {
       state.notes.unshift(d.note);
       sortNotesInMemory();
       quickEditor.clear();
+      $('btnSubmitMemo').classList.add('is-empty');
       try { localStorage.removeItem(QUICK_DRAFT_KEY); } catch { }
       renderAll();
     } finally {
@@ -1468,6 +1603,7 @@ window.JingJiApp = (() => {
     let initialDraft = '';
     try { initialDraft = localStorage.getItem(QUICK_DRAFT_KEY) || ''; } catch { }
     const submitBtnEl = $('btnSubmitMemo');
+    submitBtnEl.classList.toggle('is-empty', !initialDraft.trim());
     quickEditor = new window.JingJiEditor({
       mount: $('quickEditorMount'),
       compact: true,
@@ -1477,7 +1613,10 @@ window.JingJiApp = (() => {
       onUploadImage: uploadImageFile,
       onOcrImage: ocrImageAsset,
       getSuggestions: getEditorSuggestions,
-      onChange: md => { try { localStorage.setItem(QUICK_DRAFT_KEY, md); } catch { } },
+      onChange: md => {
+        submitBtnEl.classList.toggle('is-empty', !String(md || '').trim());
+        try { localStorage.setItem(QUICK_DRAFT_KEY, md); } catch { }
+      },
       onSubmit: () => submitNewMemo(),
     });
 

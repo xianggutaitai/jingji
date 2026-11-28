@@ -411,8 +411,28 @@ html[data-theme="black"] .btn:not(.ghost) { color: #0e1416; }
   border-color: color-mix(in srgb, var(--accent) 42%, var(--line));
   box-shadow: 0 6px 24px rgba(20, 42, 46, 0.055);
 }
-.zen-submit-btn {
-  padding: 0.38em 1.3em; font-size: 0.87em; letter-spacing: 0.12em;
+.zen-submit-btn.is-icon-submit {
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: opacity 0.2s ease, transform 0.16s ease, background 0.2s ease;
+}
+.zen-submit-btn.is-icon-submit .zen-ico {
+  width: 16px;
+  height: 16px;
+  stroke-width: 1.85;
+  transform: translate(-0.5px, 0.5px);
+}
+.zen-submit-btn.is-icon-submit.is-empty {
+  opacity: 0.42;
+}
+.zen-submit-btn.is-icon-submit:hover {
+  opacity: 1;
+  transform: translateY(-1px);
 }
 
 .review-bar {
@@ -788,7 +808,131 @@ mark.jj-search-hit { background: rgba(235, 196, 92, 0.48); border-radius: 3px; }
 .sc-action-row { display: flex; gap: 0.55em; }
 .sc-lbl { display: block; font-size: 0.84em; color: var(--muted); margin-bottom: 0.3em; }
 
-/* 相关笔记卡片列表 */
+/* ══════════════ 卡片内联「相关笔记」回响抽屉 ══════════════ */
+.memo-related-drawer {
+  margin-top: 1.05em;
+  padding-top: 0.92em;
+  border-top: 1px dashed color-mix(in srgb, var(--accent) 24%, var(--line));
+  animation: relFadeIn 0.18s ease-out;
+}
+@keyframes relFadeIn {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.rel-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 0.68em;
+  font-size: 0.82em;
+  color: var(--muted);
+}
+.rel-drawer-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.42em;
+  color: var(--accent);
+  font-weight: 500;
+  letter-spacing: 0.03em;
+}
+.rel-drawer-title .zen-ico { width: 14px; height: 14px; }
+.rel-drawer-cnt { color: var(--muted); font-weight: 400; }
+.rel-drawer-close {
+  font-size: 0.96em;
+  color: var(--muted);
+  padding: 0.15em 0.5em;
+  border-radius: 6px;
+}
+.rel-drawer-close:hover { background: var(--hover); color: var(--fg); }
+
+.rel-echo-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.58em;
+}
+.rel-echo-item {
+  background: color-mix(in srgb, var(--bg) 62%, var(--card));
+  border: 1px solid color-mix(in srgb, var(--line) 82%, transparent);
+  border-left: 2.5px solid color-mix(in srgb, var(--accent) 38%, var(--line));
+  border-radius: 10px;
+  padding: 0.72em 0.95em 0.76em;
+  transition: border-color var(--dur), background var(--dur);
+}
+.rel-echo-item:hover {
+  border-color: color-mix(in srgb, var(--accent) 32%, var(--line));
+  border-left-color: var(--accent);
+  background: color-mix(in srgb, var(--bg) 36%, var(--card));
+}
+.rel-echo-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5em;
+  font-size: 0.78em;
+  color: var(--muted);
+  margin-bottom: 0.38em;
+  flex-wrap: wrap;
+}
+.rel-echo-meta-left {
+  display: flex;
+  align-items: center;
+  gap: 0.45em;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.rel-echo-date { font-variant-numeric: tabular-nums; }
+.rel-kw-pill {
+  background: var(--accent-soft);
+  color: var(--accent);
+  padding: 0.06em 0.46em;
+  border-radius: 99px;
+  font-size: 0.94em;
+  font-weight: 500;
+}
+.rel-book-pill {
+  color: var(--muted);
+  max-width: 210px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rel-echo-ops {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2em;
+  opacity: 0.75;
+  transition: opacity var(--dur);
+}
+.rel-echo-item:hover .rel-echo-ops { opacity: 1; }
+.rel-echo-snippet {
+  font-size: 0.92em;
+  line-height: 1.72;
+  color: color-mix(in srgb, var(--fg) 90%, var(--muted));
+  cursor: pointer;
+}
+.rel-echo-snippet p { margin: 0.25em 0; }
+.rel-echo-snippet p:first-child { margin-top: 0; }
+.rel-echo-snippet p:last-child { margin-bottom: 0; }
+mark.rel-kw-hit {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+  font-weight: 500;
+  border-radius: 3px;
+  padding: 0 2px;
+}
+.rel-expand-hint {
+  display: inline-block;
+  margin-left: 0.35em;
+  font-size: 0.84em;
+  color: var(--accent);
+  opacity: 0.82;
+}
+.rel-more-btn-wrap {
+  margin-top: 0.55em;
+  text-align: center;
+}
+
+/* 历史版本与旧弹窗辅助样式 */
 .rel-source-box {
   background: var(--bg-sub); border-left: 2.5px solid var(--accent);
   border-radius: 0 10px 10px 0; padding: 0.65em 0.95em;
