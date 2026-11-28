@@ -840,7 +840,12 @@ mark.jj-search-hit { background: rgba(235, 196, 92, 0.48); border-radius: 3px; }
   justify-content: center;
   padding: 8px 0 16px;
   overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
 }
+.sc-studio-stage::-webkit-scrollbar { width: 6px; }
+.sc-studio-stage::-webkit-scrollbar-track { background: transparent; }
+.sc-studio-stage::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.22); border-radius: 99px; }
 .sc-studio-stage img {
   width: min(468px, 91vw);
   height: auto;

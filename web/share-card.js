@@ -281,6 +281,8 @@ window.JingJiShareCard = (() => {
     return String(raw || '')
       .replace(/!\[[^\]]*\]\([^)]+\)/g, '')
       .replace(/\[([^\]]+)\]\([^)\n]+\)/g, (_, lbl) => lbl.replace(/^↗\s*/, ''))
+      .replace(/^(?:\s*#[^\s#，。；：！？、“"']+\s*)+/g, '')
+      .replace(/(?:\s+#[^\s#，。；：！？、“"']+)+\s*$/g, '')
       .replace(/^\s*#{1,4}\s+/gm, '')
       .replace(/^\s*[-*+]\s+\[([ xX])\]\s+/gm, (_, c) => (c.toLowerCase() === 'x' ? '☑ ' : '☐ '))
       .replace(/^\s*[-*+]\s+/gm, '• ')
