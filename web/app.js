@@ -54,7 +54,7 @@ window.JingJiApp = (() => {
       fw: 400,
       lh: 1.85,
       font: 'sans',
-      pcAlign: 'left',
+      pcShift: -70,
       paperW: '740px',
     },
   };
@@ -190,10 +190,8 @@ window.JingJiApp = (() => {
     document.documentElement.style.setProperty('--fw', String(fw));
     document.documentElement.style.setProperty('--lh', String(lh));
     document.documentElement.style.setProperty('--font-body', FONT_STACKS[p.font] || FONT_STACKS.sans);
-    const pcAlign = p.pcAlign || 'left';
-    const offsetMap = { tight: '8px', left: '28px', midleft: '96px', center: '0px' };
-    document.documentElement.setAttribute('data-pc-align', pcAlign);
-    document.documentElement.style.setProperty('--pc-col-offset', offsetMap[pcAlign] || '28px');
+    const pcShift = Number.isFinite(Number(p.pcShift)) ? Math.min(140, Math.max(-280, Number(p.pcShift))) : -70;
+    document.documentElement.style.setProperty('--pc-shift', pcShift + 'px');
     document.documentElement.style.setProperty('--paper-w', p.paperW || '740px');
     const metaTheme = $('metaThemeColor');
     if (metaTheme) metaTheme.content = THEME_COLORS[p.theme] || '#f7f4ee';
@@ -211,7 +209,11 @@ window.JingJiApp = (() => {
     if ($('rngLineHeight')) $('rngLineHeight').value = lh;
     if ($('selFontFamily')) $('selFontFamily').value = p.font || 'sans';
     if ($('selFontWeight')) $('selFontWeight').value = String(fw);
-    if ($('selPcAlign')) $('selPcAlign').value = pcAlign;
+    if ($('rngPcShift')) $('rngPcShift').value = pcShift;
+    if ($('lblPcShiftVal')) {
+      const desc = pcShift === 0 ? '屏幕正中 (0px)' : (pcShift < 0 ? `比正中偏左 (${pcShift}px)` : `比正中偏右 (+${pcShift}px)`);
+      $('lblPcShiftVal').textContent = desc;
+    }
     if ($('selPaperWidth')) $('selPaperWidth').value = (p.paperW === '760px' ? '740px' : (p.paperW || '740px'));
 
     document.querySelectorAll('#themeSwatches .swatch').forEach(btn => {
@@ -277,7 +279,6 @@ window.JingJiApp = (() => {
     state.cloud = d.cloud || {};
     lastKnownSyncAt = Number(state.cloud.lastSyncAt || 0);
 
-    $('btnOpenExportDir').hidden = !state.isLocal;
     $('btnSyncJingduNotes').hidden = !state.canSyncJingdu;
     if (state.isStandalonePwa) $('btnExportZip').hidden = true;
 
@@ -1589,38 +1590,6 @@ window.JingJiApp = (() => {
       }
     };
 
-    $('btnImportFiles').onclick = () => $('importFileInput').click();
-    $('importFileInput').onchange = async e => {
-      const files = [...(e.target.files || [])];
-      e.target.value = '';
-      if (!files.length) return;
-      let totalImp = 0;
-      const textPayload = [];
-      for (const f of files) {
-        if (f.name.toLowerCase().endsWith('.zip')) {
-          window.JingJiToast?.show?.('正在解析并导入 flomo 压缩包，请稍候…', 6000);
-          const resp = await fetch('./api/import-zip', {
-            method: 'POST', headers: { 'Content-Type': 'application/zip' }, body: f,
-          });
-          const zd = await resp.json();
-          if (!zd.ok) { alert('ZIP 导入失败：' + (zd.error || '')); continue; }
-          totalImp += zd.importedMemos || 0;
-        } else {
-          textPayload.push({ name: f.name, content: await f.text() });
-        }
-      }
-      if (textPayload.length) {
-        const d = await api('./api/import', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ files: textPayload }),
-        });
-        totalImp += d.imported || 0;
-      }
-      window.JingJiToast?.show?.(`✓ 导入完成，新增 ${totalImp} 条笔记！`, 3000);
-      await reloadDataSilently();
-    };
-
-    $('btnOpenExportDir').onclick = () => api('./api/open-export-dir', { method: 'POST', body: '{}' });
     $('btnOpenCloud').onclick = () => window.JingJiCloud.openModal();
     $('btnMobileSyncTop').onclick = () => window.JingJiCloud.openModal();
     $('btnBannerPair').onclick = () => window.JingJiCloud.openModal();
@@ -1659,7 +1628,8 @@ window.JingJiApp = (() => {
     $('rngLineHeight').oninput = e => savePrefs({ lh: Number(e.target.value) });
     $('selFontFamily').onchange = e => savePrefs({ font: e.target.value });
     $('selFontWeight').onchange = e => savePrefs({ fw: Number(e.target.value) });
-    if ($('selPcAlign')) $('selPcAlign').onchange = e => savePrefs({ pcAlign: e.target.value });
+    if ($('rngPcShift')) $('rngPcShift').oninput = e => savePrefs({ pcShift: Number(e.target.value) });
+    if ($('btnResetPcShift')) $('btnResetPcShift').onclick = () => savePrefs({ pcShift: -70 });
     $('selPaperWidth').onchange = e => savePrefs({ paperW: e.target.value });
 
     document.querySelectorAll('[data-close]').forEach(btn => {

@@ -6,7 +6,7 @@
   --fw: 400;
   --lh: 1.85;
   --paper-w: 740px;
-  --pc-col-offset: 28px;
+  --pc-shift: -70px;
   --sans: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
   --font-body: var(--sans);
   --r: 12px;
@@ -262,24 +262,31 @@ html[data-zen="1"] .sidebar, html[data-zen="1"] .doc-list-pane { display: none !
   max-width: 740px; margin-inline: auto;
 }
 @media (min-width: 861px) {
-  html:not([data-pc-align="center"]) .pair-guide-banner,
-  html:not([data-pc-align="center"]) .composer-card,
-  html:not([data-pc-align="center"]) .review-bar,
-  html:not([data-pc-align="center"]) .memo-stream-list,
-  html:not([data-pc-align="center"]) .stream-sentinel {
-    margin-left: var(--pc-col-offset);
+  /* 以整块屏幕物理正中 (50vw) 为基准，默认向左微偏 70px（比正中略偏左，不贴边） */
+  .workspace {
+    --col-ml: max(48px, calc(50vw - 660px + var(--pc-shift)));
+  }
+  html[data-sb-collapsed="1"] .workspace {
+    --col-ml: max(48px, calc(50vw - 392px + var(--pc-shift)));
+  }
+  .pair-guide-banner,
+  .composer-card,
+  .review-bar,
+  .memo-stream-list,
+  .stream-sentinel {
+    margin-left: var(--col-ml);
     margin-right: auto;
   }
-  html:not([data-pc-align="center"]) #streamTopbar {
-    padding-left: calc(1.4em + var(--pc-col-offset));
+  #streamTopbar {
+    padding-left: calc(1.4em + var(--col-ml));
     padding-right: 1.4em;
   }
-  html:not([data-pc-align="center"]) #streamTopbar .tb-right {
+  #streamTopbar .tb-right {
     margin-left: auto;
     margin-right: max(0px, calc(100% - 740px));
   }
-  html:not([data-pc-align="center"]) .dep-paper {
-    margin-left: var(--pc-col-offset);
+  .dep-paper {
+    margin-left: max(36px, calc(50vw - 810px + var(--pc-shift)));
     margin-right: auto;
   }
 }

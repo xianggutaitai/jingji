@@ -95,12 +95,9 @@
       <!-- 底部工具 -->
       <div class="sb-footer">
         <button type="button" class="sb-foot-btn" id="btnSyncJingduNotes" title="将本机「静读」中的书籍划线与批注逐条增量同步至速记流（#静读/书名）" hidden>📚 静读划线</button>
-        <button type="button" class="sb-foot-btn" id="btnImportFiles" title="导入 flomo 备份 .zip / .md / .txt">📥 导入</button>
-        <button type="button" class="sb-foot-btn" id="btnOpenExportDir" title="打开本机自动生成的 Markdown 文件夹" hidden>📂 MD目录</button>
-        <a class="sb-foot-btn" id="btnExportZip" href="./api/export-zip" download title="打包下载全部 Markdown 与原图">📦 备份</a>
-        <button type="button" class="sb-foot-btn" id="btnOpenTheme" title="调整正文字号、界面字号、字体与纸色主题">Aa 字体与外观</button>
+        <a class="sb-foot-btn" id="btnExportZip" href="./api/export-zip" download title="打包下载全部笔记与原图备份">📦 备份</a>
+        <button type="button" class="sb-foot-btn" id="btnOpenTheme" title="调整正文字号、水平位置、字体与纸色主题">Aa 外观</button>
       </div>
-      <input type="file" id="importFileInput" accept=".zip,.md,.markdown,.txt,.html,.htm" multiple hidden/>
     </aside>
 
     <!-- ══════════════ 主工作区 ══════════════ -->
@@ -332,24 +329,20 @@
             <button type="button" class="swatch" data-t="black" style="background:#000000;color:#f2f2f2">纯黑</button>
           </div>
         </div>
-        <div style="display:flex;gap:.65em;margin-bottom:.4em">
-          <div style="flex:1">
-            <label class="sc-lbl">电脑端阅读列位置（左眼友好）</label>
-            <select id="selPcAlign" class="inp tiny">
-              <option value="tight">极左紧贴（最靠左）</option>
-              <option value="left" selected>靠左护眼（默认推荐）</option>
-              <option value="midleft">偏左适中</option>
-              <option value="center">传统居中</option>
-            </select>
-          </div>
-          <div style="flex:1">
-            <label class="sc-lbl">文稿版心宽度</label>
-            <select id="selPaperWidth" class="inp tiny">
-              <option value="740px">舒适标准（740px）</option>
-              <option value="920px">宽阔研报（920px）</option>
-              <option value="100%">全宽铺满</option>
-            </select>
-          </div>
+        <div class="pref-row">
+          <label style="display:flex;justify-content:space-between;align-items:center">
+            <span>电脑端阅读列水平位置 <b id="lblPcShiftVal">比正中略偏左 (-70px)</b></span>
+            <button type="button" class="btn ghost tiny" id="btnResetPcShift" style="padding:.12em .5em;font-size:.8em">复位</button>
+          </label>
+          <input type="range" id="rngPcShift" min="-280" max="140" step="10" value="-70" style="width:100%"/>
+        </div>
+        <div class="pref-row" style="margin-bottom:.4em">
+          <label>文稿版心宽度</label>
+          <select id="selPaperWidth" class="inp tiny">
+            <option value="740px">舒适标准（740px）</option>
+            <option value="920px">宽阔研报（920px）</option>
+            <option value="100%">全宽铺满</option>
+          </select>
         </div>
         <p class="muted" style="font-size:.82em;margin:.6em 0 0">
           快捷键：<code>Alt + =</code> 放大字号 · <code>Alt + -</code> 缩小字号（电脑与手机字号各自独立保存）。
