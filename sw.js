@@ -6,7 +6,7 @@
  */
 'use strict';
 
-const SHELL_CACHE = 'jingji-shell-36b96763f2';
+const SHELL_CACHE = 'jingji-shell-v3';
 const DB_NAME = 'jingji-cloud-v1';
 const DB_VERSION = 1;
 
@@ -70,17 +70,42 @@ self.addEventListener('activate', event => {
   );
 });
 
-async function serveMediaFromIDB(pathname) {
+async function serveMediaFromIDB(pathname, req) {
   const m = pathname.match(/\/api\/media\/([^/?#]+)$/);
   if (!m) return null;
   let aname = '';
   try { aname = decodeURIComponent(m[1]).toLowerCase(); } catch { aname = m[1].toLowerCase(); }
   const rec = await idbGet('assets', aname).catch(() => null);
   if (rec && rec.blob) {
+    const mime = rec.mime || 'image/png';
+    const total = rec.blob.size || 0;
+    const rangeHdr = req && req.headers ? req.headers.get('Range') : null;
+    if (rangeHdr && total > 0) {
+      const rm = rangeHdr.match(/bytes=(\d*)-(\d*)/i);
+      if (rm) {
+        const start = rm[1] ? parseInt(rm[1], 10) : 0;
+        const end = rm[2] ? Math.min(parseInt(rm[2], 10), total - 1) : (total - 1);
+        if (start >= 0 && start <= end && start < total) {
+          const sliced = rec.blob.slice(start, end + 1, mime);
+          return new Response(sliced, {
+            status: 206,
+            headers: {
+              'Content-Type': mime,
+              'Accept-Ranges': 'bytes',
+              'Content-Range': `bytes ${start}-${end}/${total}`,
+              'Content-Length': String(end - start + 1),
+              'Cache-Control': 'public, max-age=31536000, immutable'
+            }
+          });
+        }
+      }
+    }
     return new Response(rec.blob, {
       status: 200,
       headers: {
-        'Content-Type': rec.mime || 'image/png',
+        'Content-Type': mime,
+        'Accept-Ranges': 'bytes',
+        'Content-Length': String(total),
         'Cache-Control': 'public, max-age=31536000, immutable'
       }
     });
@@ -96,7 +121,7 @@ self.addEventListener('fetch', event => {
 
   if (url.pathname.includes('/api/media/')) {
     event.respondWith(
-      serveMediaFromIDB(url.pathname).then(res => res || fetch(req))
+      serveMediaFromIDB(url.pathname, req).then(res => res || fetch(req))
     );
     return;
   }

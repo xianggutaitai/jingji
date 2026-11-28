@@ -1,11 +1,9 @@
-/* ══════════════ 静记 · 所见即所得 + Markdown 双模编辑器 2.0 (editor.js) ══════════════
+/* ══════════════ 静记 3.0 · 安全无损双模编辑器 (editor.js) ══════════════
  * 特性：
- * 1. 默认「所见即所得」富排版编辑，完美兼容中文拼音输入法（compositionstart/end 保护）。
- * 2. 实时 Markdown 快捷规则：`# / ## / ### ` 标题、`- / 1. ` 列表、`- [ ] / [] ` 待办、
- *    `> ` 引用、`---` 分割线、```` ``` ```` 代码块（支持 Tab 缩进与一键复制代码）。
- * 3. 原生支持 GFM 表格渲染与可视化增删行列（Tab 跳格，无损还原 Markdown 表格）。
- * 4. 行首输入 `/` 唤起斜杠命令面板（方向键选择、回车即插）。
- * 5. 图片支持 Ctrl+V 粘贴、手机拍照压缩上传，电脑端自带「🔍 识字 (OCR)」提取图中文字。
+ * 1. 所见即所得富排版编辑 + 一键零损切换纯 Markdown 源码（Ctrl+/），中文输入法安全保护。
+ * 2. 严格的 URL 协议白名单（拦截 javascript:/data:/vbscript:，杜绝 XSS 注入）。
+ * 3. 支持 `# / ## / ### ` 标题、`- / 1. ` 列表、`> ` 引用、`---` 分割线、```` ``` ```` 代码块、
+ *    GFM 可视化表格、行首 `/` 斜杠菜单、图片离线识字 (OCR) 与 `.m4a/.mp3` 语音播放器渲染。
  */
 'use strict';
 
@@ -18,36 +16,53 @@ window.JingJiMarkdown = (() => {
       .replace(/"/g, '&quot;');
   }
 
-  function normalizeMediaSrc(src) {
-    const s = String(src || '').trim();
-    const m = s.match(/(?:\.\/|\/)?api\/media\/([a-f0-9]{16,64}\.[a-z0-9]{2,5})/i);
-    if (m) return `./api/media/${m[1].toLowerCase()}`;
-    return s;
+  function safeUrl(rawUrl) {
+    const s = String(rawUrl || '').trim();
+    const mMedia = s.match(/^(?:\.\/|\/)?api\/media\/([a-f0-9]{16,64}\.[a-z0-9]{2,5})$/i);
+    if (mMedia) return `./api/media/${mMedia[1].toLowerCase()}`;
+    if (/^(?:https?:\/\/|mailto:|#)/i.test(s)) return s;
+    return '';
   }
 
   function renderInline(raw, opts = {}) {
     if (!raw) return '';
     const tokens = [];
-    const stash = html => {
+    const stash = h => {
       const idx = tokens.length;
-      tokens.push(html);
+      tokens.push(h);
       return `\x01T${idx}\x02`;
     };
 
     let s = String(raw);
     s = s.replace(/`([^`\n]+)`/g, (_, code) => stash(`<code>${escHtml(code)}</code>`));
 
+    // 行内图片
     s = s.replace(/!\[([^\]]*)\]\(([^)\n]+)\)/g, (_, alt, url) => {
-      const norm = normalizeMediaSrc(url);
-      const assetMatch = norm.match(/\/api\/media\/([^/?#]+)$/);
+      const clean = safeUrl(url);
+      if (!clean) return '';
+      const assetMatch = clean.match(/\/api\/media\/([^/?#]+)$/);
       const dataAsset = assetMatch ? ` data-asset="${escHtml(assetMatch[1])}"` : '';
-      return stash(`<img class="jj-inline-img" src="${escHtml(norm)}" alt="${escHtml(alt)}" loading="lazy"${dataAsset}/>`);
+      return stash(`<img class="jj-inline-img" src="${escHtml(clean)}" alt="${escHtml(alt)}" loading="lazy"${dataAsset}/>`);
     });
 
+    // 语音备忘录链接 [🎙 ...](./api/media/xxx.m4a) 或普通安全链接
     s = s.replace(/\[([^\]]+)\]\(([^)\n]+)\)/g, (_, label, url) => {
-      return stash(`<a href="${escHtml(url.trim())}" target="_blank" rel="noopener">${escHtml(label)}</a>`);
+      const clean = safeUrl(url);
+      if (!clean) return escHtml(label);
+      if (/\.(?:m4a|mp3|wav|ogg)$/i.test(clean)) {
+        const assetMatch = clean.match(/\/api\/media\/([^/?#]+)$/);
+        const dataAsset = assetMatch ? ` data-asset="${escHtml(assetMatch[1])}"` : '';
+        return stash(
+          `<div class="jj-audio-box" contenteditable="false" data-audio-src="${escHtml(clean)}" data-audio-label="${escHtml(label)}">` +
+          `<span class="jj-audio-lbl">${escHtml(label)}</span>` +
+          `<audio controls preload="none" src="${escHtml(clean)}"${dataAsset}></audio>` +
+          `</div>`
+        );
+      }
+      return stash(`<a href="${escHtml(clean)}" target="_blank" rel="noopener noreferrer">${escHtml(label)}</a>`);
     });
 
+    // 双链 [[标题]]
     s = s.replace(/\[\[([^\[\]\n]{1,80})\]\]/g, (_, target) => {
       const clean = target.split('|')[0].trim();
       const label = (target.split('|')[1] || clean).trim();
@@ -62,18 +77,18 @@ window.JingJiMarkdown = (() => {
 
     if (opts.interactiveTags) {
       s = s.replace(
-        /(^|[\s，。；：！？、（）()\[\]])#([^\s#，。；：！？、（）()\[\]&<>`"'.,;!?]{1,40})/g,
+        /(^|[\s，。；：！？、（）()\[\]])#([^\s#，。；：！？、（）()\[\]&<>`"'.,;!?]{1,48})/g,
         (full, pre, tag) => {
           if (/^[0-9a-fA-F]{3}$|^[0-9a-fA-F]{6}$/.test(tag) && !/^\d+$/.test(tag)) return full;
           const cleanTag = tag.replace(/^\/+|\/+$/g, '');
           if (!cleanTag) return full;
-          return `${pre}<span class="jj-tag-chip" data-tag="${cleanTag}">#${cleanTag}</span>`;
+          return `${pre}<span class="jj-tag-chip" data-tag="${escHtml(cleanTag)}">#${escHtml(cleanTag)}</span>`;
         }
       );
     }
 
     if (opts.autoLinkUrls) {
-      s = s.replace(/(^|[\s(])((https?:\/\/)[^\s<)]+)/g, '$1<a href="$2" target="_blank" rel="noopener">$2</a>');
+      s = s.replace(/(^|[\s(])((https?:\/\/)[^\s<)]+)/g, '$1<a href="$2" target="_blank" rel="noopener noreferrer">$2</a>');
     }
 
     if (opts.highlightQuery) {
@@ -104,18 +119,14 @@ window.JingJiMarkdown = (() => {
 
   function mdToHtml(md, opts = {}) {
     const text = String(md || '').replace(/\r\n/g, '\n');
-    if (!text.trim()) {
-      return opts.forEditor ? '<p><br></p>' : '';
-    }
+    if (!text.trim()) return opts.forEditor ? '<p><br></p>' : '';
     const lines = text.split('\n');
     const out = [];
     let i = 0;
-    let taskIndex = 0;
 
     while (i < lines.length) {
       const line = lines[i];
 
-      // HTML 注释（如静读划线同步区标记）在展示时隐藏，在编辑器中保留隐藏占位以防丢失
       if (/^<!--[\s\S]*?-->$/.test(line.trim())) {
         if (opts.forEditor) {
           out.push(`<div class="jj-SyncMarker" contenteditable="false" data-comment="${escHtml(line.trim())}" hidden></div>`);
@@ -124,7 +135,6 @@ window.JingJiMarkdown = (() => {
         continue;
       }
 
-      // 代码围栏 ```lang
       const fenceMatch = line.match(/^```(\S*)\s*$/);
       if (fenceMatch) {
         const lang = fenceMatch[1] || '';
@@ -165,7 +175,7 @@ window.JingJiMarkdown = (() => {
         continue;
       }
 
-      // GFM 表格识别
+      // GFM 表格
       if (line.includes('|') && i + 1 < lines.length && isTableSepLine(lines[i + 1])) {
         const headers = splitTableRow(line);
         const aligns = splitTableRow(lines[i + 1]).map(c => {
@@ -192,35 +202,34 @@ window.JingJiMarkdown = (() => {
         continue;
       }
 
-      // 独立图片行 ![alt](url)
+      // 独立图片行
       const soloImg = line.trim().match(/^!\[([^\]]*)\]\(([^)\n]+)\)\s*$/);
       if (soloImg) {
         const alt = soloImg[1];
-        const norm = normalizeMediaSrc(soloImg[2]);
-        const assetMatch = norm.match(/\/api\/media\/([^/?#]+)$/);
-        const assetName = assetMatch ? assetMatch[1] : '';
-        const dataAsset = assetName ? ` data-asset="${escHtml(assetName)}"` : '';
-        const capHtml = alt ? `<figcaption>${escHtml(alt)}</figcaption>` : '';
-        const canOcr = assetName && window.JingJiApp?.canOcr?.();
-        if (opts.forEditor) {
-          out.push(
-            `<figure class="jj-figure" contenteditable="false" data-src="${escHtml(norm)}" data-alt="${escHtml(alt)}">` +
-            `<img src="${escHtml(norm)}" alt="${escHtml(alt)}" loading="lazy"${dataAsset}/>` +
-            `<div class="jj-fig-bar">` +
-            (canOcr ? `<button type="button" class="jj-fig-ocr" data-asset="${escHtml(assetName)}" title="调用 Windows 离线 OCR 提取图中文字">🔍 识字</button>` : '') +
-            `<button type="button" class="jj-fig-del" title="移除图片">✕</button>` +
-            `</div>` +
-            capHtml +
-            `</figure>`
-          );
-        } else {
-          out.push(
-            `<figure class="jj-figure">` +
-            `<img class="jj-zoomable" src="${escHtml(norm)}" alt="${escHtml(alt)}" loading="lazy"${dataAsset}/>` +
-            (canOcr ? `<div class="jj-fig-bar"><button type="button" class="jj-fig-ocr" data-asset="${escHtml(assetName)}" title="提取并复制图中文字">🔍 识字</button></div>` : '') +
-            capHtml +
-            `</figure>`
-          );
+        const norm = safeUrl(soloImg[2]);
+        if (norm) {
+          const assetMatch = norm.match(/\/api\/media\/([^/?#]+)$/);
+          const assetName = assetMatch ? assetMatch[1] : '';
+          const dataAsset = assetName ? ` data-asset="${escHtml(assetName)}"` : '';
+          const capHtml = alt ? `<figcaption>${escHtml(alt)}</figcaption>` : '';
+          const canOcr = assetName && window.JingJiApp?.canOcr?.();
+          if (opts.forEditor) {
+            out.push(
+              `<figure class="jj-figure" contenteditable="false" data-src="${escHtml(norm)}" data-alt="${escHtml(alt)}">` +
+              `<img src="${escHtml(norm)}" alt="${escHtml(alt)}" loading="lazy"${dataAsset}/>` +
+              `<div class="jj-fig-bar">` +
+              (canOcr ? `<button type="button" class="jj-fig-ocr" data-asset="${escHtml(assetName)}" title="调用 Windows 离线 OCR 提取图中文字">🔍 识字</button>` : '') +
+              `<button type="button" class="jj-fig-del" title="移除图片">✕</button>` +
+              `</div>` + capHtml + `</figure>`
+            );
+          } else {
+            out.push(
+              `<figure class="jj-figure">` +
+              `<img class="jj-zoomable" src="${escHtml(norm)}" alt="${escHtml(alt)}" loading="lazy"${dataAsset}/>` +
+              (canOcr ? `<div class="jj-fig-bar"><button type="button" class="jj-fig-ocr" data-asset="${escHtml(assetName)}" title="提取并复制图中文字">🔍 识字</button></div>` : '') +
+              capHtml + `</figure>`
+            );
+          }
         }
         i++;
         continue;
@@ -237,29 +246,15 @@ window.JingJiMarkdown = (() => {
         continue;
       }
 
-      // 任务列表与无序列表
+      // 无序列表
       if (/^\s*[-*+]\s+/.test(line)) {
         const items = [];
-        let allTasks = true;
         while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) {
           const rawItem = lines[i].replace(/^\s*[-*+]\s+/, '');
-          const tm = rawItem.match(/^\[([ xX])\]\s*(.*)$/);
-          if (tm) {
-            const checked = tm[1].toLowerCase() === 'x';
-            const tIdx = taskIndex++;
-            items.push(
-              `<li class="jj-task-item${checked ? ' is-done' : ''}" data-task="${checked ? '1' : '0'}" data-line="${i}" data-task-idx="${tIdx}">` +
-              `<input type="checkbox" class="jj-task-chk" ${checked ? 'checked' : ''} data-line="${i}" contenteditable="false"/>` +
-              `<span class="jj-task-body">${renderInline(tm[2], opts) || (opts.forEditor ? '<br>' : '')}</span>` +
-              `</li>`
-            );
-          } else {
-            allTasks = false;
-            items.push(`<li>${renderInline(rawItem, opts) || (opts.forEditor ? '<br>' : '')}</li>`);
-          }
+          items.push(`<li>${renderInline(rawItem, opts) || (opts.forEditor ? '<br>' : '')}</li>`);
           i++;
         }
-        out.push(`<ul class="${allTasks ? 'jj-task-list' : ''}">${items.join('')}</ul>`);
+        out.push(`<ul>${items.join('')}</ul>`);
         continue;
       }
 
@@ -304,9 +299,13 @@ window.JingJiMarkdown = (() => {
     if (node.nodeType !== Node.ELEMENT_NODE) return '';
     const tag = node.tagName.toLowerCase();
     if (tag === 'br') return '\n';
-    if (tag === 'input' && node.type === 'checkbox') return '';
     if (tag === 'button' || node.classList.contains('jj-fig-bar') || node.classList.contains('jj-tbl-tools')) return '';
 
+    if (node.classList.contains('jj-audio-box')) {
+      const src = safeUrl(node.getAttribute('data-audio-src') || node.querySelector('audio')?.getAttribute('src') || '');
+      const lbl = node.getAttribute('data-audio-label') || '🎙 语音备忘录';
+      return src ? `[${lbl}](${src})` : '';
+    }
     if (node.classList.contains('jj-wikilink')) {
       const t = node.getAttribute('data-wikilink') || node.textContent.replace(/^📄\s*/, '').trim();
       return `[[${t}]]`;
@@ -316,7 +315,7 @@ window.JingJiMarkdown = (() => {
       return `#${t}`;
     }
     if (tag === 'img') {
-      const src = normalizeMediaSrc(node.getAttribute('src') || '');
+      const src = safeUrl(node.getAttribute('src') || '');
       const alt = node.getAttribute('alt') || '';
       return src ? `![${alt}](${src})` : '';
     }
@@ -329,7 +328,7 @@ window.JingJiMarkdown = (() => {
     if (tag === 'mark') return node.classList.contains('jj-search-hit') ? inner : `==${inner}==`;
     if (tag === 'code') return `\`${node.textContent}\``;
     if (tag === 'a') {
-      const href = node.getAttribute('href') || '';
+      const href = safeUrl(node.getAttribute('href') || '');
       return href ? `[${inner}](${href})` : inner;
     }
     return inner;
@@ -373,7 +372,11 @@ window.JingJiMarkdown = (() => {
         if (c) blocks.push(c);
         return;
       }
-
+      if (node.classList.contains('jj-audio-box')) {
+        const mdAudio = serializeInlineNode(node);
+        if (mdAudio) blocks.push(mdAudio);
+        return;
+      }
       if (node.classList.contains('jj-table-wrap') || tag === 'table') {
         const tbl = tag === 'table' ? node : node.querySelector('table');
         if (tbl) {
@@ -382,58 +385,45 @@ window.JingJiMarkdown = (() => {
         }
         return;
       }
-
       if (/^h[1-4]$/.test(tag)) {
         const lv = Number(tag[1]);
         const txt = serializeChildrenInline(node).replace(/\n+/g, ' ').trim();
         if (txt) blocks.push('#'.repeat(lv) + ' ' + txt);
         return;
       }
-
       if (tag === 'hr') { blocks.push('---'); return; }
-
       if (tag === 'pre') {
         const lang = node.getAttribute('data-lang') || '';
         const codeEl = node.querySelector('code') || node;
         blocks.push('```' + lang + '\n' + codeEl.textContent.replace(/\n$/, '') + '\n```');
         return;
       }
-
       if (tag === 'figure') {
         const img = node.querySelector('img');
-        const src = normalizeMediaSrc(node.getAttribute('data-src') || img?.getAttribute('src') || '');
+        const src = safeUrl(node.getAttribute('data-src') || img?.getAttribute('src') || '');
         const alt = node.getAttribute('data-alt') || img?.getAttribute('alt') || '';
         if (src) blocks.push(`![${alt}](${src})`);
         return;
       }
-
       if (tag === 'blockquote') {
         const raw = serializeChildrenInline(node);
         blocks.push(raw.split('\n').map(l => '> ' + l.trimEnd()).join('\n'));
         return;
       }
-
       if (tag === 'ul' || tag === 'ol') {
         const listLines = [];
         let idx = 1;
         for (const li of node.children) {
           if (li.tagName?.toLowerCase() !== 'li') continue;
-          const chk = li.querySelector('input[type="checkbox"]');
-          const isTask = chk !== null || li.hasAttribute('data-task');
-          const checked = chk ? chk.checked : li.getAttribute('data-task') === '1';
-          const bodyHolder = li.querySelector('.jj-task-body') || li;
-          const itemTxt = serializeChildrenInline(bodyHolder).replace(/\n+/g, ' ').trim();
-          if (isTask) listLines.push(`- [${checked ? 'x' : ' '}] ${itemTxt}`);
-          else if (tag === 'ol') listLines.push(`${idx++}. ${itemTxt}`);
-          else listLines.push(`- ${itemTxt}`);
+          const itemTxt = serializeChildrenInline(li).replace(/\n+/g, ' ').trim();
+          listLines.push(tag === 'ol' ? `${idx++}. ${itemTxt}` : `- ${itemTxt}`);
         }
         if (listLines.length) blocks.push(listLines.join('\n'));
         return;
       }
-
       if (tag === 'p' || tag === 'div') {
         const hasBlockChild = [...node.children].some(ch =>
-          /^(p|div|h[1-4]|ul|ol|blockquote|pre|figure|hr|table)$/i.test(ch.tagName)
+          /^(p|div|h[1-4]|ul|ol|blockquote|pre|figure|hr|table)$/i.test(ch.tagName) && !ch.classList.contains('jj-audio-box')
         );
         if (hasBlockChild) {
           for (const ch of node.childNodes) walkBlock(ch);
@@ -442,7 +432,7 @@ window.JingJiMarkdown = (() => {
         const onlyImg = node.children.length === 1 && node.children[0].tagName === 'IMG' && !node.textContent.trim();
         if (onlyImg) {
           const img = node.children[0];
-          const src = normalizeMediaSrc(img.getAttribute('src') || '');
+          const src = safeUrl(img.getAttribute('src') || '');
           if (src) blocks.push(`![${img.getAttribute('alt') || ''}](${src})`);
           return;
         }
@@ -463,43 +453,6 @@ window.JingJiMarkdown = (() => {
     return mdToHtml(md, { forEditor: false, interactiveTags: true, autoLinkUrls: true, highlightQuery });
   }
 
-  function toggleTaskAtLine(md, lineIndex, checked) {
-    const lines = String(md || '').replace(/\r\n/g, '\n').split('\n');
-    if (lineIndex >= 0 && lineIndex < lines.length) {
-      lines[lineIndex] = lines[lineIndex].replace(
-        /^(\s*[-*+]\s+\[)[ xX](\])/,
-        `$1${checked ? 'x' : ' '}$2`
-      );
-    }
-    return lines.join('\n');
-  }
-
-  function extractAllTasks(notes) {
-    const tasks = [];
-    for (const n of (notes || [])) {
-      if (n.trashed) continue;
-      const lines = String(n.content || '').replace(/\r\n/g, '\n').split('\n');
-      let inCode = false;
-      lines.forEach((ln, idx) => {
-        if (/^```/.test(ln)) { inCode = !inCode; return; }
-        if (inCode) return;
-        const m = ln.match(/^\s*[-*+]\s+\[([ xX])\]\s*(.+)$/);
-        if (m) {
-          tasks.push({
-            noteId: n.id,
-            noteKind: n.kind || 'memo',
-            noteTitle: n.title || (n.excerpt || '').slice(0, 28) || '速记',
-            lineIndex: idx,
-            checked: m[1].toLowerCase() === 'x',
-            text: m[2].trim(),
-            mt: n.mt || 0,
-          });
-        }
-      });
-    }
-    return tasks;
-  }
-
   function extractHeadings(md) {
     const lines = String(md || '').replace(/\r\n/g, '\n').split('\n');
     const out = [];
@@ -513,11 +466,11 @@ window.JingJiMarkdown = (() => {
     return out;
   }
 
-  return { mdToHtml, htmlToMd, renderCardHtml, toggleTaskAtLine, extractAllTasks, extractHeadings, escHtml };
+  return { mdToHtml, htmlToMd, renderCardHtml, extractHeadings, escHtml };
 })();
 
 
-/* ══════════════════════ JingJiEditor 实例类 2.0 ══════════════════════ */
+/* ══════════════════════ JingJiEditor 实例类 3.0 ══════════════════════ */
 window.JingJiEditor = class JingJiEditor {
   constructor(options) {
     this.mountEl = options.mount;
@@ -550,9 +503,9 @@ window.JingJiEditor = class JingJiEditor {
     const tools = this.compact
       ? [
           { cmd: 'tag', label: '# 标签', title: '插入 #标签' },
-          { cmd: 'task', label: '☑ 待办', title: '插入待办复选框' },
           { cmd: 'bold', label: 'B', title: '加粗 (Ctrl+B)', cls: 'is-bold' },
           { cmd: 'highlight', label: '高亮', title: '重点标记' },
+          { cmd: 'quote', label: '❝ 引用', title: '引用块' },
           { cmd: 'image', label: '＋图片', title: '上传或粘贴截图 (Ctrl+V)' },
           { cmd: 'source', label: '源码', title: '切换 Markdown 源码 (Ctrl+/)', right: true },
         ]
@@ -569,7 +522,6 @@ window.JingJiEditor = class JingJiEditor {
           { sep: true },
           { cmd: 'ul', label: '• 列表', title: '无序列表' },
           { cmd: 'ol', label: '1. 列表', title: '有序列表' },
-          { cmd: 'task', label: '☑ 待办', title: '待办清单' },
           { cmd: 'table', label: '⊞ 表格', title: '插入三列表格' },
           { cmd: 'quote', label: '❝ 引用', title: '引用块' },
           { cmd: 'hr', label: '―', title: '分割线' },
@@ -622,9 +574,7 @@ window.JingJiEditor = class JingJiEditor {
   }
 
   _bindEvents() {
-    this.toolbar.addEventListener('mousedown', e => {
-      if (e.target.closest('button')) e.preventDefault();
-    });
+    this.toolbar.addEventListener('mousedown', e => { if (e.target.closest('button')) e.preventDefault(); });
     this.toolbar.addEventListener('click', e => {
       const btn = e.target.closest('button[data-cmd]');
       if (btn) this.execCommand(btn.dataset.cmd);
@@ -650,17 +600,6 @@ window.JingJiEditor = class JingJiEditor {
     });
 
     this.richEl.addEventListener('click', async e => {
-      const chk = e.target.closest('input.jj-task-chk');
-      if (chk) {
-        const li = chk.closest('li.jj-task-item');
-        if (li) {
-          li.dataset.task = chk.checked ? '1' : '0';
-          li.classList.toggle('is-done', chk.checked);
-          this._emitChange();
-        }
-        return;
-      }
-
       const tblBtn = e.target.closest('button[data-tbl]');
       if (tblBtn) {
         const wrap = tblBtn.closest('.jj-table-wrap');
@@ -803,14 +742,9 @@ window.JingJiEditor = class JingJiEditor {
   _onRichKeyDown(e) {
     if (this.isComposing) return;
 
-    // 浮层补全菜单方向键导航
     if (!this.suggestEl.hidden) {
       const items = [...this.suggestEl.querySelectorAll('.jje-sug-item')];
-      if (e.key === 'Escape') {
-        this.suggestEl.hidden = true;
-        e.preventDefault();
-        return;
-      }
+      if (e.key === 'Escape') { this.suggestEl.hidden = true; e.preventDefault(); return; }
       if (e.key === 'ArrowDown' || e.key === 'ArrowRight') {
         e.preventDefault();
         this._activeSugIdx = (this._activeSugIdx + 1) % items.length;
@@ -825,15 +759,10 @@ window.JingJiEditor = class JingJiEditor {
       }
       if (e.key === 'Enter' || e.key === 'Tab') {
         const active = items[this._activeSugIdx] || items[0];
-        if (active) {
-          e.preventDefault();
-          active.click();
-          return;
-        }
+        if (active) { e.preventDefault(); active.click(); return; }
       }
     }
 
-    // Tab 在表格单元格跳格 / 代码块内缩进
     if (e.key === 'Tab') {
       const sel = window.getSelection();
       const anchorEl = sel?.anchorNode ? (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement) : null;
@@ -843,11 +772,8 @@ window.JingJiEditor = class JingJiEditor {
         const allCells = [...cell.closest('table').querySelectorAll('th, td')];
         const idx = allCells.indexOf(cell);
         const nextIdx = e.shiftKey ? idx - 1 : idx + 1;
-        if (nextIdx >= 0 && nextIdx < allCells.length) {
-          this._placeCaretStart(allCells[nextIdx]);
-        } else if (!e.shiftKey) {
-          cell.closest('.jj-table-wrap')?.querySelector('[data-tbl="add-row"]')?.click();
-        }
+        if (nextIdx >= 0 && nextIdx < allCells.length) this._placeCaretStart(allCells[nextIdx]);
+        else if (!e.shiftKey) cell.closest('.jj-table-wrap')?.querySelector('[data-tbl="add-row"]')?.click();
         return;
       }
       if (anchorEl?.closest('pre')) {
@@ -880,33 +806,6 @@ window.JingJiEditor = class JingJiEditor {
     }
 
     if (e.key === 'Enter' && !e.shiftKey) {
-      const sel = window.getSelection();
-      const anchor = sel?.anchorNode;
-      const taskLi = anchor ? (anchor.nodeType === 1 ? anchor : anchor.parentElement)?.closest('li.jj-task-item') : null;
-      if (taskLi) {
-        e.preventDefault();
-        const bodySpan = taskLi.querySelector('.jj-task-body');
-        const txt = (bodySpan?.textContent || '').trim();
-        if (!txt) {
-          const p = document.createElement('p');
-          p.innerHTML = '<br>';
-          const ul = taskLi.parentElement;
-          ul.after(p);
-          taskLi.remove();
-          if (!ul.children.length) ul.remove();
-          this._placeCaretStart(p);
-        } else {
-          const nextLi = document.createElement('li');
-          nextLi.className = 'jj-task-item';
-          nextLi.dataset.task = '0';
-          nextLi.innerHTML = '<input type="checkbox" class="jj-task-chk" contenteditable="false"/><span class="jj-task-body"><br></span>';
-          taskLi.after(nextLi);
-          this._placeCaretStart(nextLi.querySelector('.jj-task-body'));
-        }
-        this._emitChange();
-        return;
-      }
-
       const block = this._currentBlock();
       if (block && /^```(\w*)$/.test((block.textContent || '').trim())) {
         e.preventDefault();
@@ -925,7 +824,6 @@ window.JingJiEditor = class JingJiEditor {
         this._emitChange();
         return;
       }
-
       if (block && /^(?:---|\*\*\*|___)$/.test((block.textContent || '').trim())) {
         e.preventDefault();
         const hr = document.createElement('hr');
@@ -1001,16 +899,6 @@ window.JingJiEditor = class JingJiEditor {
         this.suggestEl.hidden = true;
         return;
       }
-      if (/^(?:[-*+] \[[ xX]?\]|\[\]) $/.test(raw)) {
-        const checked = /\[[xX]\]/.test(raw);
-        const ul = document.createElement('ul');
-        ul.className = 'jj-task-list';
-        ul.innerHTML = `<li class="jj-task-item${checked ? ' is-done' : ''}" data-task="${checked ? '1' : '0'}"><input type="checkbox" class="jj-task-chk" ${checked ? 'checked' : ''} contenteditable="false"/><span class="jj-task-body"><br></span></li>`;
-        block.replaceWith(ul);
-        this._placeCaretStart(ul.querySelector('.jj-task-body'));
-        this.suggestEl.hidden = true;
-        return;
-      }
       if (/^[-*+] $/.test(raw)) {
         const ul = document.createElement('ul');
         ul.innerHTML = '<li><br></li>';
@@ -1028,7 +916,6 @@ window.JingJiEditor = class JingJiEditor {
         return;
       }
 
-      // 斜杠命令菜单：行首输入 `/` 或 `/关键词`
       const slashMatch = raw.match(/^\/([^\s/]{0,16})$/);
       if (slashMatch) {
         this._showSlashMenu(slashMatch[1], block);
@@ -1055,7 +942,6 @@ window.JingJiEditor = class JingJiEditor {
   _showSlashMenu(query, blockEl) {
     const q = query.toLowerCase();
     const commands = [
-      { k: 'task todo daiban 待办', label: '☑ 待办清单', run: () => this._replaceBlockWithCmd(blockEl, 'task') },
       { k: 'h1 标题1', label: 'H1 一级标题', run: () => this._replaceBlockWithCmd(blockEl, 'h1') },
       { k: 'h2 标题2', label: 'H2 二级标题', run: () => this._replaceBlockWithCmd(blockEl, 'h2') },
       { k: 'h3 标题3', label: 'H3 三级标题', run: () => this._replaceBlockWithCmd(blockEl, 'h3') },
@@ -1065,8 +951,7 @@ window.JingJiEditor = class JingJiEditor {
       { k: 'ul list 列表', label: '• 无序列表', run: () => this._replaceBlockWithCmd(blockEl, 'ul') },
       { k: 'date today 日期 时间', label: '📅 今日日期', run: () => {
         const d = new Date();
-        const s = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} `;
-        blockEl.textContent = s;
+        blockEl.textContent = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} `;
         const r = document.createRange();
         r.selectNodeContents(blockEl);
         r.collapse(false);
@@ -1079,10 +964,7 @@ window.JingJiEditor = class JingJiEditor {
       { k: 'hr line 分割线', label: '― 分割线', run: () => this._replaceBlockWithCmd(blockEl, 'hr') },
     ].filter(c => !q || c.k.includes(q) || c.label.toLowerCase().includes(q));
 
-    if (!commands.length) {
-      this.suggestEl.hidden = true;
-      return;
-    }
+    if (!commands.length) { this.suggestEl.hidden = true; return; }
     this._activeSugIdx = 0;
     this.suggestEl.innerHTML = '';
     commands.forEach((cmd, idx) => {
@@ -1091,10 +973,7 @@ window.JingJiEditor = class JingJiEditor {
       btn.className = 'jje-sug-item' + (idx === 0 ? ' is-active' : '');
       btn.textContent = cmd.label;
       btn.addEventListener('mousedown', e => e.preventDefault());
-      btn.addEventListener('click', () => {
-        this.suggestEl.hidden = true;
-        cmd.run();
-      });
+      btn.addEventListener('click', () => { this.suggestEl.hidden = true; cmd.run(); });
       this.suggestEl.appendChild(btn);
     });
     this.suggestEl.hidden = false;
@@ -1116,12 +995,6 @@ window.JingJiEditor = class JingJiEditor {
       ul.innerHTML = '<li><br></li>';
       blockEl.replaceWith(ul);
       this._placeCaretStart(ul.firstElementChild);
-    } else if (cmd === 'task') {
-      const ul = document.createElement('ul');
-      ul.className = 'jj-task-list';
-      ul.innerHTML = '<li class="jj-task-item" data-task="0"><input type="checkbox" class="jj-task-chk" contenteditable="false"/><span class="jj-task-body"><br></span></li>';
-      blockEl.replaceWith(ul);
-      this._placeCaretStart(ul.querySelector('.jj-task-body'));
     } else if (cmd === 'codeblock') {
       const pre = document.createElement('pre');
       pre.className = 'jj-codeblock';
@@ -1153,13 +1026,9 @@ window.JingJiEditor = class JingJiEditor {
       `<tbody><tr><td><br></td><td><br></td><td><br></td></tr><tr><td><br></td><td><br></td><td><br></td></tr></tbody></table>`;
     const afterP = document.createElement('p');
     afterP.innerHTML = '<br>';
-    if (anchorBlock && !(anchorBlock.textContent || '').replace(/^\//, '').trim()) {
-      anchorBlock.replaceWith(wrap);
-    } else if (anchorBlock) {
-      anchorBlock.after(wrap);
-    } else {
-      this.richEl.appendChild(wrap);
-    }
+    if (anchorBlock && !(anchorBlock.textContent || '').replace(/^\//, '').trim()) anchorBlock.replaceWith(wrap);
+    else if (anchorBlock) anchorBlock.after(wrap);
+    else this.richEl.appendChild(wrap);
     wrap.after(afterP);
     this._placeCaretStart(wrap.querySelector('tbody td'));
   }
@@ -1170,10 +1039,7 @@ window.JingJiEditor = class JingJiEditor {
     const list = kind === 'tag'
       ? tags.filter(t => t.toLowerCase().includes(q)).slice(0, 8).map(t => ({ label: '#' + t, value: '#' + t + ' ' }))
       : notes.filter(n => n.toLowerCase().includes(q)).slice(0, 8).map(n => ({ label: '📄 ' + n, value: `[[${n}]] ` }));
-    if (!list.length) {
-      this.suggestEl.hidden = true;
-      return;
-    }
+    if (!list.length) { this.suggestEl.hidden = true; return; }
     this._activeSugIdx = 0;
     this.suggestEl.innerHTML = '';
     list.forEach((it, idx) => {
@@ -1207,10 +1073,7 @@ window.JingJiEditor = class JingJiEditor {
       const bmp = await createImageBitmap(file);
       const maxDim = 2048;
       let { width, height } = bmp;
-      if (width <= maxDim && height <= maxDim && file.size <= 5 * 1024 * 1024) {
-        bmp.close?.();
-        return file;
-      }
+      if (width <= maxDim && height <= maxDim && file.size <= 5 * 1024 * 1024) { bmp.close?.(); return file; }
       if (width > maxDim || height > maxDim) {
         const ratio = Math.min(maxDim / width, maxDim / height);
         width = Math.round(width * ratio);
@@ -1299,15 +1162,6 @@ window.JingJiEditor = class JingJiEditor {
       document.execCommand('insertHTML', false, '<hr/><p><br></p>');
     } else if (cmd === 'table') {
       this._insertTableNode(this._currentBlock());
-    } else if (cmd === 'task') {
-      const block = this._currentBlock();
-      const ul = document.createElement('ul');
-      ul.className = 'jj-task-list';
-      ul.innerHTML = '<li class="jj-task-item" data-task="0"><input type="checkbox" class="jj-task-chk" contenteditable="false"/><span class="jj-task-body"><br></span></li>';
-      if (block && !(block.textContent || '').trim()) block.replaceWith(ul);
-      else if (block) block.after(ul);
-      else this.richEl.appendChild(ul);
-      this._placeCaretStart(ul.querySelector('.jj-task-body'));
     } else if (cmd === 'tag') {
       document.execCommand('insertText', false, '#');
       this._handleLiveInput();
@@ -1336,7 +1190,6 @@ window.JingJiEditor = class JingJiEditor {
       quote: `> ${sel}`,
       ul: `- ${sel}`,
       ol: `1. ${sel}`,
-      task: `- [ ] ${sel}`,
       table: `\n| 列 1 | 列 2 | 列 3 |\n| --- | --- | --- |\n| 内容 | 内容 | 内容 |\n`,
       hr: `\n---\n`,
       tag: `#${sel}`,
@@ -1373,7 +1226,7 @@ window.JingJiEditor = class JingJiEditor {
 
   _refreshEmptyState() {
     const empty = this.mode === 'wysiwyg'
-      ? (!(this.richEl.textContent || '').trim() && !this.richEl.querySelector('img,hr,ul,ol,pre,table'))
+      ? (!(this.richEl.textContent || '').trim() && !this.richEl.querySelector('img,hr,ul,ol,pre,table,audio'))
       : !this.srcEl.value.trim();
     this.richEl.classList.toggle('is-empty', empty);
   }
@@ -1400,12 +1253,6 @@ window.JingJiEditor = class JingJiEditor {
     if (!silent) this.onChange(this._markdownCache);
   }
 
-  clear() {
-    this.setMarkdown('', { silent: true });
-  }
-
-  focus() {
-    if (this.mode === 'source') this.srcEl.focus();
-    else this.richEl.focus();
-  }
+  clear() { this.setMarkdown('', { silent: true }); }
+  focus() { if (this.mode === 'source') this.srcEl.focus(); else this.richEl.focus(); }
 };
