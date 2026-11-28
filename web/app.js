@@ -1040,7 +1040,6 @@ window.JingJiApp = (() => {
     const linkSvg = '<svg class="zen-ico" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.07 0l2.83-2.83a5 5 0 0 0-7.07-7.07L10.5 5.4"/><path d="M14 11a5 5 0 0 0-7.07 0L4.1 13.83a5 5 0 0 0 7.07 7.07L13.5 18.6"/></svg>';
     const relatedSvg = '<svg class="zen-ico" viewBox="0 0 24 24"><circle cx="9.5" cy="12" r="5.5"/><circle cx="14.5" cy="12" r="5.5"/></svg>';
     const historySvg = '<svg class="zen-ico" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg>';
-    const trashSvg = '<svg class="zen-ico" viewBox="0 0 24 24"><path d="M5 7h14M9 7V5h6v2m-7 3v8m4-8v8m4-8v8M7 7l1 13h8l1-13"/></svg>';
 
     const opsHtml = n.trashed
       ? `<button type="button" class="memo-op-btn" data-act="restore">恢复</button>
@@ -1048,14 +1047,13 @@ window.JingJiApp = (() => {
       : `<button type="button" class="memo-op-btn" data-act="pin">${n.pinned ? '取消置顶' : '置顶'}</button>
          <button type="button" class="memo-op-btn" data-act="edit">编辑</button>
          <button type="button" class="memo-op-btn" data-act="copy">复制</button>
+         <button type="button" class="memo-op-btn danger-hover" data-act="trash">删除</button>
          <button type="button" class="memo-op-btn memo-more-trigger" data-act="toggle-more" title="更多操作" aria-label="更多">···</button>
          <div class="memo-more-menu" hidden>
            <button type="button" class="memo-menu-item" data-act="share-card">${shareSvg}<span>分享</span></button>
            <button type="button" class="memo-menu-item" data-act="copy-link">${linkSvg}<span>复制链接</span></button>
            <button type="button" class="memo-menu-item" data-act="related-notes">${relatedSvg}<span>相关笔记</span></button>
            <button type="button" class="memo-menu-item" data-act="history">${historySvg}<span>历史版本</span></button>
-           <div class="memo-menu-sep"></div>
-           <button type="button" class="memo-menu-item is-danger" data-act="trash">${trashSvg}<span>删除</span></button>
          </div>`;
 
     const contentStr = n.content || '';
