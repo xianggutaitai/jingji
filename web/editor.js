@@ -464,7 +464,7 @@ window.JingJiEditor = class JingJiEditor {
           { cmd: 'task', label: '☑ 待办', title: '插入待办复选框' },
           { cmd: 'bold', label: 'B', title: '加粗 (Ctrl+B)', cls: 'is-bold' },
           { cmd: 'highlight', label: '高亮', title: '重点标记' },
-          { cmd: 'image', label: '🖼 图片', title: '上传或粘贴截图 (Ctrl+V)' },
+          { cmd: 'image', label: '＋图片', title: '上传或粘贴截图 (Ctrl+V)' },
           { cmd: 'source', label: '源码', title: '切换 Markdown 源码 (Ctrl+/)', right: true },
         ]
       : [
@@ -486,7 +486,7 @@ window.JingJiEditor = class JingJiEditor {
           { sep: true },
           { cmd: 'tag', label: '#标签', title: '插入标签' },
           { cmd: 'wikilink', label: '[[双链]]', title: '引用其他笔记' },
-          { cmd: 'image', label: '🖼 插图', title: '插入或粘贴图片 (Ctrl+V)' },
+          { cmd: 'image', label: '＋插图', title: '插入或粘贴图片 (Ctrl+V)' },
           { cmd: 'source', label: '源码', title: '切换纯 Markdown 源码视图 (Ctrl+/)', right: true },
         ];
 

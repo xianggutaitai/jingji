@@ -588,14 +588,14 @@ window.JingJiApp = (() => {
           <button type="button" class="memo-op-btn danger-hover" data-act="purge" title="永久彻底删除">✕ 彻底删除</button>
         `
         : `
-          <button type="button" class="memo-op-btn" data-act="pin" title="${n.pinned ? '取消置顶' : '置顶'}">${n.pinned ? '📌 已置顶' : '📌'}</button>
+          <button type="button" class="memo-op-btn" data-act="pin" title="${n.pinned ? '取消置顶' : '置顶'}">${n.pinned ? '📌 已置顶' : '置顶'}</button>
           ${isDoc
             ? `<button type="button" class="memo-op-btn" data-act="open-doc" title="在文稿工作台打开">打开编辑 ↗</button>`
-            : `<button type="button" class="memo-op-btn" data-act="edit" title="就地编辑">✏️</button>
+            : `<button type="button" class="memo-op-btn" data-act="edit" title="就地编辑">编辑</button>
                <button type="button" class="memo-op-btn" data-act="to-doc" title="升级为结构化长文">转长文</button>`
           }
-          <button type="button" class="memo-op-btn" data-act="copy" title="复制 Markdown">📋</button>
-          <button type="button" class="memo-op-btn danger-hover" data-act="trash" title="移入回收站">🗑</button>
+          <button type="button" class="memo-op-btn" data-act="copy" title="复制 Markdown">复制</button>
+          <button type="button" class="memo-op-btn danger-hover" data-act="trash" title="移入回收站">删除</button>
         `;
 
       card.innerHTML = `
@@ -681,8 +681,8 @@ window.JingJiApp = (() => {
           await openDocInEditor(n.id);
         } else if (act === 'copy') {
           await navigator.clipboard.writeText((n.title ? `# ${n.title}\n\n` : '') + (n.content || ''));
-          actEl.textContent = '✓';
-          setTimeout(() => { actEl.textContent = '📋'; }, 1000);
+          actEl.textContent = '已复制';
+          setTimeout(() => { actEl.textContent = '复制'; }, 1000);
         } else if (act === 'trash') {
           const d = await api(`./api/note/${encodeURIComponent(n.id)}/trash`, { method: 'POST', body: '{}' });
           replaceNoteInState(d.note);
