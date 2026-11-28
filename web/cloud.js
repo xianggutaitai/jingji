@@ -31,6 +31,13 @@ window.JingJiCloud = (() => {
     kv: new Map(), notes: new Map(), folders: new Map(), assets: new Map(), history: new Map()
   };
   const assetLoadingPromises = new Map();
+  const assetBlobUrls = new Map();
+
+  function escHtml(s) {
+    return String(s ?? '').replace(/[&<>"']/g, ch => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[ch]));
+  }
 
   function normMs(v) {
     const n = Number(v || 0);
@@ -513,6 +520,14 @@ window.JingJiCloud = (() => {
     return p;
   }
 
+  function getOrCreateAssetBlobUrl(aname, blob) {
+    const key = String(aname || '').toLowerCase();
+    if (assetBlobUrls.has(key)) return assetBlobUrls.get(key);
+    const u = URL.createObjectURL(blob);
+    assetBlobUrls.set(key, u);
+    return u;
+  }
+
   const mediaObserver = typeof IntersectionObserver !== 'undefined'
     ? new IntersectionObserver(entries => {
         for (const ent of entries) {
@@ -523,7 +538,7 @@ window.JingJiCloud = (() => {
           if (!aname) continue;
           loadAssetIntoIDB(aname).then(rec => {
             if (rec && rec.blob) {
-              el.src = URL.createObjectURL(rec.blob);
+              el.src = getOrCreateAssetBlobUrl(aname, rec.blob);
               el.dataset.hydrated = '1';
             }
           });
@@ -536,10 +551,16 @@ window.JingJiCloud = (() => {
     const els = document.querySelectorAll('img[data-asset], audio[data-asset]');
     for (const el of els) {
       if (el.dataset.hydrated === '1') continue;
+      const aname = (el.dataset.asset || '').toLowerCase();
+      if (aname && assetBlobUrls.has(aname)) {
+        el.src = assetBlobUrls.get(aname);
+        el.dataset.hydrated = '1';
+        continue;
+      }
       if (mediaObserver) mediaObserver.observe(el);
       else {
-        const rec = await loadAssetIntoIDB(el.dataset.asset);
-        if (rec?.blob) { el.src = URL.createObjectURL(rec.blob); el.dataset.hydrated = '1'; }
+        const rec = await loadAssetIntoIDB(aname);
+        if (rec?.blob) { el.src = getOrCreateAssetBlobUrl(aname, rec.blob); el.dataset.hydrated = '1'; }
       }
     }
   }
@@ -886,12 +907,12 @@ window.JingJiCloud = (() => {
       isSeed: true,
       kind: 'memo',
       title: '',
-      content: '#使用指南 欢迎使用 **静记手机端**！\n\n- 在电脑端打开静记左上角 **「● 已同步」**，用手机相机扫二维码即可零粘贴绑定并同步全部笔记\n- 支持飞行模式离线速记、拍照传图，顶部下拉即可刷新云端',
+      content: '#使用指南 欢迎来到 **无念手机端**！\n\n- 在电脑端打开无念左下角 **「● 已同」**，用手机相机扫二维码即可零粘贴绑定并同步全部笔记\n- 支持飞行模式离线速记、拍照传图，顶部下拉即可刷新云端',
       folder: 'inbox',
       tags: ['使用指南'],
       pinned: true, pinnedAt: now, trashed: false, trashedAt: 0,
       ct: now, mt: now,
-      excerpt: '欢迎使用静记手机端！用手机相机扫电脑端二维码即可绑定同步',
+      excerpt: '欢迎来到无念手机端！用手机相机扫电脑端二维码即可绑定同步',
       assets: [], charCount: 98,
     };
     seedMemo.hash = await computeNoteHash(seedMemo);
@@ -1209,12 +1230,12 @@ window.JingJiCloud = (() => {
         <div class="cloud-card">
           <div class="cloud-badge is-ok">✓ 已连接 Google 云盘 · 无念同步</div>
           <div class="cloud-kv" style="margin-top:.8em">
-            <div><span>绑定账号</span><b>${auth.em || 'Google Drive 已授权'}</b></div>
-            <div><span>最近同步</span><b>${fmtTime(st.lastSyncAt)}</b></div>
-            <div><span>云端存量</span><b>${st.syncedNotes || 0} 条笔记 · ${st.syncedAssets || 0} 个媒体附件</b></div>
-            <div><span>当前状态</span><b>${st.phase || '空闲（支持离线速记与按需懒加载看图）'}</b></div>
+            <div><span>绑定账号</span><b>${escHtml(auth.em || 'Google Drive 已授权')}</b></div>
+            <div><span>最近同步</span><b>${escHtml(fmtTime(st.lastSyncAt))}</b></div>
+            <div><span>云端存量</span><b>${Number(st.syncedNotes || 0)} 条笔记 · ${Number(st.syncedAssets || 0)} 个媒体附件</b></div>
+            <div><span>当前状态</span><b>${escHtml(st.phase || '空闲（支持离线速记与按需懒加载看图）')}</b></div>
           </div>
-          ${st.lastError ? `<div class="cloud-err">⚠ ${st.lastError}</div>` : ''}
+          ${st.lastError ? `<div class="cloud-err">⚠ ${escHtml(st.lastError)}</div>` : ''}
           <div style="display:flex;gap:.6em;margin-top:1.1em;flex-wrap:wrap">
             <button type="button" class="btn" id="btnMobileSyncNow" style="flex:1">${st.syncing ? '同步中…' : '↻ 立即双向同步'}</button>
             <button type="button" class="btn ghost" id="btnMobileUnbind">断开绑定</button>
@@ -1249,18 +1270,18 @@ window.JingJiCloud = (() => {
       <div class="cloud-card">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:.8em;flex-wrap:wrap">
           <span class="cloud-badge ${st.connected ? 'is-ok' : 'is-warn'}">
-            ${st.connected ? `✓ 已连接 Google 云盘（${st.email || '已授权'}）` : '尚未连接 Google 云盘'}
+            ${st.connected ? `✓ 已连接 Google 云盘（${escHtml(st.email || '已授权')}）` : '尚未连接 Google 云盘'}
           </span>
-          <span class="muted" style="font-size:.88em">独立目录：<code>${st.folderName || '静记同步库'}</code></span>
+          <span class="muted" style="font-size:.88em">独立目录：<code>${escHtml(st.folderName || '静记同步库')}</code></span>
         </div>
 
         ${st.connected ? `
           <div class="cloud-kv" style="margin-top:.9em">
-            <div><span>最近同步</span><b>${fmtTime(st.lastSyncAt)}</b></div>
-            <div><span>云端存量</span><b>${st.syncedNotes || 0} 条笔记 · ${st.syncedAssets || 0} 个媒体附件</b></div>
-            <div><span>同步进度</span><b>${st.phase || '冷热分包实时同步已就绪'}</b></div>
+            <div><span>最近同步</span><b>${escHtml(fmtTime(st.lastSyncAt))}</b></div>
+            <div><span>云端存量</span><b>${Number(st.syncedNotes || 0)} 条笔记 · ${Number(st.syncedAssets || 0)} 个媒体附件</b></div>
+            <div><span>同步进度</span><b>${escHtml(st.phase || '冷热分包实时同步已就绪')}</b></div>
           </div>
-          ${st.lastError ? `<div class="cloud-err">⚠ ${st.lastError}</div>` : ''}
+          ${st.lastError ? `<div class="cloud-err">⚠ ${escHtml(st.lastError)}</div>` : ''}
           <div style="display:flex;gap:.6em;margin-top:1em;flex-wrap:wrap">
             <button type="button" class="btn" id="btnPcSyncNow">${st.syncing ? '正在同步…' : '↻ 立即双向同步'}</button>
             <button type="button" class="btn ghost" id="btnPcBackupNow">🛡 生成本地安全快照</button>
@@ -1292,7 +1313,7 @@ window.JingJiCloud = (() => {
               手机相机扫左侧二维码 → 自动秒拉全量压缩笔记库 → 点浏览器分享<b>「添加到主屏幕」</b>即可离线使用：
             </p>
             <div class="cloud-pair-row">
-              <input class="inp tiny" readonly value="${st.pwaUrl || '尚未发布到 GitHub Pages'}" id="inpPwaUrlShow"/>
+              <input class="inp tiny" readonly value="${escHtml(st.pwaUrl || '尚未发布到 GitHub Pages')}" id="inpPwaUrlShow"/>
               ${st.pwaUrl ? `<button type="button" class="btn ghost tiny" id="btnCopyPwaUrl">复制网址</button>` : ''}
               <button type="button" class="btn ghost tiny" id="btnPublishPwa">🚀 更新站点</button>
             </div>

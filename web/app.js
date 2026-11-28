@@ -63,7 +63,7 @@ window.JingJiApp = (() => {
   let confirmCallback = null;
   let jumpReturnNoteId = '';
   let jumpBackTimer = null;
-  let relIndexCache = { count: -1, headId: '', df: new Map(), noteTokens: new Map() };
+  let relIndexCache = { count: -1, headId: '', maxMt: -1, df: new Map(), noteTokens: new Map() };
 
   const $ = id => document.getElementById(id);
   const esc = s => window.JingJiMarkdown.escHtml(s);
@@ -161,7 +161,14 @@ window.JingJiApp = (() => {
   function ensureRelatedIndex() {
     const active = state.notes.filter(n => !n.trashed);
     const headId = active[0]?.id || '';
-    if (relIndexCache.count === active.length && relIndexCache.headId === headId) return active;
+    let maxMt = 0;
+    for (const n of active) {
+      const m = Number(n.mt || 0);
+      if (m > maxMt) maxMt = m;
+    }
+    if (relIndexCache.count === active.length && relIndexCache.headId === headId && relIndexCache.maxMt === maxMt) {
+      return active;
+    }
 
     const df = new Map();
     const noteTokens = new Map();
@@ -170,7 +177,7 @@ window.JingJiApp = (() => {
       noteTokens.set(n.id, tf);
       for (const tok of tf.keys()) df.set(tok, (df.get(tok) || 0) + 1);
     }
-    relIndexCache = { count: active.length, headId, df, noteTokens };
+    relIndexCache = { count: active.length, headId, maxMt, df, noteTokens };
     return active;
   }
 
