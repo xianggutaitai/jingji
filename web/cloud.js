@@ -1068,10 +1068,27 @@ window.JingJiCloud = (() => {
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') scheduleStandaloneSync(600);
     });
-    // 启动后立即尝试静默同步最新云端笔记
-    loadAuth().then(auth => {
+
+    // 支持扫码一键免粘贴配对：自动识别 URL Hash `#pair=JJP1...`，存入本机后立即擦除地址栏尾巴并同步
+    (async () => {
+      const hash = window.location.hash || '';
+      const mPair = hash.match(/[#&]pair=(J[JD]P1\.[A-Za-z0-9_-]+)/);
+      if (mPair) {
+        try {
+          const parsed = parsePairCode(mPair[1]);
+          await saveAuth(parsed);
+          history.replaceState(null, '', window.location.pathname + window.location.search);
+          setTimeout(async () => {
+            await syncStandaloneWithDrive({ silent: true });
+            await window.JingJiApp?.reloadDataSilently?.();
+            window.JingJiToast?.show?.('✓ 扫码绑定成功，已同步全部云端笔记！', 3200);
+          }, 200);
+          return;
+        } catch { }
+      }
+      const auth = await loadAuth();
       if (auth) setTimeout(() => syncStandaloneWithDrive({ silent: true }), 300);
-    });
+    })();
   }
 
   /* ══════════════════════ 云同步配置与手机配对弹窗 UI ══════════════════════ */
@@ -1194,20 +1211,28 @@ window.JingJiCloud = (() => {
 
       ${st.connected ? `
       <div class="cloud-card" style="margin-top:1em">
-        <h4 style="margin:0 0 .5em">📱 手机独立离线 App（PWA）联动</h4>
-        <p class="muted" style="margin:0 0 .8em;font-size:.92em;line-height:1.65">
-          1. 手机浏览器打开下方专属静态地址并「添加到主屏幕」（即使电脑关机也能随时离线记笔记）；<br/>
-          2. 在手机端右上角点「☁ 云同步」，粘贴下方配对码即可永久双向同步：
-        </p>
-        <div class="cloud-pair-row">
-          <input class="inp" readonly value="${st.pwaUrl || '尚未发布到 GitHub Pages（点右侧一键发布）'}" id="inpPwaUrlShow"/>
-          ${st.pwaUrl ? `<button type="button" class="btn ghost" id="btnCopyPwaUrl">复制网址</button>` : ''}
-          <button type="button" class="btn ghost" id="btnPublishPwa">🚀 发布/更新 GitHub Pages</button>
-        </div>
-        <div class="cloud-pair-row" style="margin-top:.65em">
-          <input class="inp" readonly value="${pairCode ? pairCode.slice(0, 28) + '••••••••••••' : ''}" placeholder="配对码已就绪"/>
-          <button type="button" class="btn" id="btnCopyPairCode">📋 复制手机配对码</button>
-          <a class="btn ghost" href="./api/cloud/pwa-bundle" download="jingji-mobile-pwa.zip" style="text-decoration:none">下载站点 ZIP</a>
+        <h4 style="margin:0 0 .5em">📱 手机扫码一键免粘贴绑定（独立离线 PWA）</h4>
+        <div class="cloud-qr-grid">
+          ${(st.pwaUrl && pairCode && window.JingJiQR) ? `
+            <div class="cloud-qr-box" title="用 iPhone 相机直接扫码即可自动绑定并同步">
+              ${window.JingJiQR.toSvg(st.pwaUrl.replace(/#.*$/, '') + '#pair=' + pairCode)}
+              <div class="muted" style="font-size:.76em;text-align:center;margin-top:.35em">手机相机扫码秒连</div>
+            </div>
+          ` : ''}
+          <div style="flex:1;min-width:210px">
+            <p class="muted" style="margin:0 0 .7em;font-size:.9em;line-height:1.6">
+              用手机相机扫左侧二维码（或浏览器打开下方网址）→ 点分享<b>「添加到主屏幕」</b>，即可脱离电脑随时离线速记与双向同步：
+            </p>
+            <div class="cloud-pair-row">
+              <input class="inp tiny" readonly value="${st.pwaUrl || '尚未发布到 GitHub Pages'}" id="inpPwaUrlShow"/>
+              ${st.pwaUrl ? `<button type="button" class="btn ghost tiny" id="btnCopyPwaUrl">复制网址</button>` : ''}
+              <button type="button" class="btn ghost tiny" id="btnPublishPwa">🚀 更新站点</button>
+            </div>
+            <div class="cloud-pair-row" style="margin-top:.55em">
+              <button type="button" class="btn tiny" id="btnCopyPairCode">📋 复制手动配对码</button>
+              <a class="btn ghost tiny" href="./api/cloud/pwa-bundle" download="jingji-mobile-pwa.zip" style="text-decoration:none">下载站点 ZIP</a>
+            </div>
+          </div>
         </div>
         <div id="pcCloudActionMsg" class="cloud-msg"></div>
       </div>

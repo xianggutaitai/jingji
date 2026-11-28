@@ -6,7 +6,7 @@
  */
 'use strict';
 
-const SHELL_CACHE = 'jingji-shell-411c2ec30e';
+const SHELL_CACHE = 'jingji-shell-36b96763f2';
 const DB_NAME = 'jingji-cloud-v1';
 const DB_VERSION = 1;
 
@@ -17,9 +17,12 @@ const SHELL_ASSETS = [
   './web/style.css',
   './web/icon-180.png',
   './web/icon-512.png',
+  './web/qr.js',
   './web/cloud.js',
   './web/editor.js',
-  './web/app.js'
+  './web/share-card.js',
+  './web/app.js',
+  './web/mobile-ux.js'
 ];
 
 let dbPromise = null;
