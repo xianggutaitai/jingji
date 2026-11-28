@@ -351,7 +351,10 @@ html[data-zen="1"] .sidebar, html[data-zen="1"] .doc-list-pane { display: none !
   transform: translateY(-1px);
 }
 
-/* ── Flomo 风格：统一整齐 1:1 正方形图片宫格，点击查看完整未裁剪原图 ── */
+.memo-tags-foot {
+  display: flex; flex-wrap: wrap; gap: 0.38em;
+  margin-top: 0.62em;
+}
 .memo-img-grid {
   display: grid;
   grid-template-columns: repeat(3, 120px);

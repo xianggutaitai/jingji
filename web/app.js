@@ -745,6 +745,16 @@ window.JingJiApp = (() => {
       imgGridHtml = `<div class="memo-img-grid" data-count="${parsed.images.length}">${cells}</div>`;
     }
 
+    // 对于未写在正文行内的显式标签（如同步自静读的 #静读/书名 或含空格标签），在卡片底部优雅渲染标签胶囊
+    const extraTags = (n.tags || []).filter(t => {
+      if (!t) return false;
+      if (/\s/.test(t)) return true;
+      return !contentStr.includes('#' + t);
+    });
+    const extraTagsHtml = extraTags.length
+      ? `<div class="memo-tags-foot">${extraTags.map(t => `<span class="jj-tag-chip" data-tag="${esc(t)}">#${esc(t)}</span>`).join('')}</div>`
+      : '';
+
     card.innerHTML = `
       <div class="memo-head">
         <div class="memo-meta-left">
@@ -767,6 +777,7 @@ window.JingJiApp = (() => {
         </div>
       ` : ''}
       ${imgGridHtml}
+      ${extraTagsHtml}
     `;
 
     if (!isDoc && !n.trashed) {
@@ -1549,9 +1560,12 @@ window.JingJiApp = (() => {
       try {
         const res = await api('./api/sync-jingdu-notes', { method: 'POST', body: '{}' });
         await reloadDataSilently();
-        state.nav = 'folder:inbox';
+        state.nav = 'memos';
+        state.filterTag = '静读';
+        state.expandedTagRoots.add('静读');
         renderAll();
-        window.JingJiToast?.show?.(`✓ 已从静读同步 ${res.syncedBooks} 本书、共 ${res.totalHighlights} 条划线批注！`, 3200);
+        const extra = res.addedCount ? `（新增 ${res.addedCount} 条）` : '（已是最新）';
+        window.JingJiToast?.show?.(`✓ 已同步 ${res.syncedBooks} 本书 · 共 ${res.totalHighlights} 条静读笔记${extra}`, 3200);
       } catch (e) {
         alert('同步静读笔记失败：' + (e.message || e));
       } finally {
