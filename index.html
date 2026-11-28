@@ -107,6 +107,7 @@
     <main class="workspace">
       <header class="topbar" id="streamTopbar">
         <div class="tb-left">
+          <button type="button" class="icon-circle-btn desktop-only" id="btnToggleSidebar" title="收起 / 展开左侧边栏，让笔记更靠屏幕最左侧 (Alt+S)">«</button>
           <h1 class="tb-title" id="currentViewTitle">⚡ 速记流</h1>
           <span class="tb-filter-chip" id="activeFilterChip" hidden>
             <span id="activeFilterText"></span>
@@ -331,13 +332,24 @@
             <button type="button" class="swatch" data-t="black" style="background:#000000;color:#f2f2f2">纯黑</button>
           </div>
         </div>
-        <div class="pref-row" style="margin-bottom:.4em">
-          <label>文稿版心宽度</label>
-          <select id="selPaperWidth" class="inp tiny">
-            <option value="760px">舒适标准（760px）</option>
-            <option value="960px">宽阔研报（960px）</option>
-            <option value="100%">全宽铺满</option>
-          </select>
+        <div style="display:flex;gap:.65em;margin-bottom:.4em">
+          <div style="flex:1">
+            <label class="sc-lbl">电脑端阅读列位置（左眼友好）</label>
+            <select id="selPcAlign" class="inp tiny">
+              <option value="tight">极左紧贴（最靠左）</option>
+              <option value="left" selected>靠左护眼（默认推荐）</option>
+              <option value="midleft">偏左适中</option>
+              <option value="center">传统居中</option>
+            </select>
+          </div>
+          <div style="flex:1">
+            <label class="sc-lbl">文稿版心宽度</label>
+            <select id="selPaperWidth" class="inp tiny">
+              <option value="740px">舒适标准（740px）</option>
+              <option value="920px">宽阔研报（920px）</option>
+              <option value="100%">全宽铺满</option>
+            </select>
+          </div>
         </div>
         <p class="muted" style="font-size:.82em;margin:.6em 0 0">
           快捷键：<code>Alt + =</code> 放大字号 · <code>Alt + -</code> 缩小字号（电脑与手机字号各自独立保存）。

@@ -44,6 +44,7 @@ window.JingJiApp = (() => {
     expandedMemos: new Set(),
     reviewSeedIds: [],
     zenMode: false,
+    sbCollapsed: false,
     streamFilteredCache: [],
     streamRenderedCount: 0,
     prefs: {
@@ -53,7 +54,8 @@ window.JingJiApp = (() => {
       fw: 400,
       lh: 1.85,
       font: 'sans',
-      paperW: '760px',
+      pcAlign: 'left',
+      paperW: '740px',
     },
   };
 
@@ -188,7 +190,11 @@ window.JingJiApp = (() => {
     document.documentElement.style.setProperty('--fw', String(fw));
     document.documentElement.style.setProperty('--lh', String(lh));
     document.documentElement.style.setProperty('--font-body', FONT_STACKS[p.font] || FONT_STACKS.sans);
-    document.documentElement.style.setProperty('--paper-w', p.paperW || '760px');
+    const pcAlign = p.pcAlign || 'left';
+    const offsetMap = { tight: '8px', left: '28px', midleft: '96px', center: '0px' };
+    document.documentElement.setAttribute('data-pc-align', pcAlign);
+    document.documentElement.style.setProperty('--pc-col-offset', offsetMap[pcAlign] || '28px');
+    document.documentElement.style.setProperty('--paper-w', p.paperW || '740px');
     const metaTheme = $('metaThemeColor');
     if (metaTheme) metaTheme.content = THEME_COLORS[p.theme] || '#f7f4ee';
 
@@ -205,7 +211,8 @@ window.JingJiApp = (() => {
     if ($('rngLineHeight')) $('rngLineHeight').value = lh;
     if ($('selFontFamily')) $('selFontFamily').value = p.font || 'sans';
     if ($('selFontWeight')) $('selFontWeight').value = String(fw);
-    if ($('selPaperWidth')) $('selPaperWidth').value = p.paperW || '760px';
+    if ($('selPcAlign')) $('selPcAlign').value = pcAlign;
+    if ($('selPaperWidth')) $('selPaperWidth').value = (p.paperW === '760px' ? '740px' : (p.paperW || '740px'));
 
     document.querySelectorAll('#themeSwatches .swatch').forEach(btn => {
       btn.classList.toggle('is-active', btn.dataset.t === p.theme);
@@ -249,6 +256,13 @@ window.JingJiApp = (() => {
     state.zenMode = !state.zenMode;
     document.documentElement.setAttribute('data-zen', state.zenMode ? '1' : '0');
     $('btnToggleZen').textContent = state.zenMode ? '退出专注' : '⛶ 专注';
+  }
+
+  function toggleSidebarCollapse() {
+    state.sbCollapsed = !state.sbCollapsed;
+    document.documentElement.setAttribute('data-sb-collapsed', state.sbCollapsed ? '1' : '0');
+    if ($('btnToggleSidebar')) $('btnToggleSidebar').textContent = state.sbCollapsed ? '»' : '«';
+    requestAnimationFrame(() => syncAllVisibleCardCollapse());
   }
 
   /* ══════════════════════ 数据加载与静默同步 ══════════════════════ */
@@ -1417,6 +1431,7 @@ window.JingJiApp = (() => {
     $('btnToggleNight').onclick = () => toggleDayNight();
     $('btnMobileNightTop').onclick = () => toggleDayNight();
     $('btnToggleZen').onclick = () => toggleZenMode();
+    if ($('btnToggleSidebar')) $('btnToggleSidebar').onclick = () => toggleSidebarCollapse();
 
     $('btnAddFolder').onclick = async () => {
       const name = prompt('新建文稿文件夹名称：');
@@ -1644,6 +1659,7 @@ window.JingJiApp = (() => {
     $('rngLineHeight').oninput = e => savePrefs({ lh: Number(e.target.value) });
     $('selFontFamily').onchange = e => savePrefs({ font: e.target.value });
     $('selFontWeight').onchange = e => savePrefs({ fw: Number(e.target.value) });
+    if ($('selPcAlign')) $('selPcAlign').onchange = e => savePrefs({ pcAlign: e.target.value });
     $('selPaperWidth').onchange = e => savePrefs({ paperW: e.target.value });
 
     document.querySelectorAll('[data-close]').forEach(btn => {
@@ -1695,6 +1711,9 @@ window.JingJiApp = (() => {
         e.preventDefault();
         switchNav('memos');
         setTimeout(() => quickEditor.focus(), 40);
+      } else if (e.altKey && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        toggleSidebarCollapse();
       } else if (e.altKey && (e.key === '=' || e.key === '+')) {
         e.preventDefault();
         stepFontSize(1);

@@ -5,7 +5,8 @@
   --fs: 19px;
   --fw: 400;
   --lh: 1.85;
-  --paper-w: 780px;
+  --paper-w: 740px;
+  --pc-col-offset: 28px;
   --sans: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
   --font-body: var(--sans);
   --r: 12px;
@@ -78,6 +79,9 @@ code {
 
 .app-shell { display: flex; height: 100vh; height: 100dvh; overflow: hidden; }
 html[data-zen="1"] .sidebar, html[data-zen="1"] .doc-list-pane { display: none !important; }
+@media (min-width: 861px) {
+  html[data-sb-collapsed="1"] .sidebar { display: none !important; }
+}
 
 .sidebar {
   width: clamp(264px, 16.6em, 330px); flex-shrink: 0;
@@ -256,6 +260,28 @@ html[data-zen="1"] .sidebar, html[data-zen="1"] .doc-list-pane { display: none !
 .stream-workspace { flex: 1; overflow-y: auto; padding: 1.4em 1.4em 5em; }
 .pair-guide-banner, .composer-card, .review-bar, .memo-stream-list, .stream-sentinel {
   max-width: 740px; margin-inline: auto;
+}
+@media (min-width: 861px) {
+  html:not([data-pc-align="center"]) .pair-guide-banner,
+  html:not([data-pc-align="center"]) .composer-card,
+  html:not([data-pc-align="center"]) .review-bar,
+  html:not([data-pc-align="center"]) .memo-stream-list,
+  html:not([data-pc-align="center"]) .stream-sentinel {
+    margin-left: var(--pc-col-offset);
+    margin-right: auto;
+  }
+  html:not([data-pc-align="center"]) #streamTopbar {
+    padding-left: calc(1.4em + var(--pc-col-offset));
+    padding-right: 1.4em;
+  }
+  html:not([data-pc-align="center"]) #streamTopbar .tb-right {
+    margin-left: auto;
+    margin-right: max(0px, calc(100% - 740px));
+  }
+  html:not([data-pc-align="center"]) .dep-paper {
+    margin-left: var(--pc-col-offset);
+    margin-right: auto;
+  }
 }
 .stream-sentinel {
   text-align: center; padding: 1.2em 0; font-size: 0.86em; color: var(--muted);
