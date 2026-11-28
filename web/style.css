@@ -814,6 +814,66 @@ mark.jj-search-hit { background: rgba(235, 196, 92, 0.48); border-radius: 3px; }
   cursor: pointer;
 }
 
+/* 笔记间超链接与跳转返回浮条 */
+.jj-prose a.jj-note-link {
+  color: var(--accent);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--accent) 48%, transparent);
+  text-underline-offset: 3px;
+  font-weight: 500;
+  border-radius: 4px;
+  padding: 0 2px;
+  cursor: pointer;
+  transition: background var(--dur), text-decoration-color var(--dur);
+}
+.jj-prose a.jj-note-link:hover {
+  background: var(--accent-soft);
+  text-decoration-color: var(--accent);
+}
+.jump-back-bar {
+  position: fixed;
+  left: 50%;
+  bottom: 26px;
+  transform: translateX(-50%);
+  z-index: 95;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  background: color-mix(in srgb, var(--card) 95%, transparent);
+  backdrop-filter: blur(12px);
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--line));
+  border-radius: 99px;
+  padding: 4px 6px 4px 14px;
+  box-shadow: 0 10px 28px rgba(12, 24, 28, 0.16);
+}
+.jump-back-btn {
+  color: var(--accent);
+  font-size: 0.86em;
+  font-weight: 500;
+  padding: 4px 6px 4px 0;
+}
+.jump-back-btn:hover { opacity: 0.82; }
+.jump-back-close {
+  color: var(--muted);
+  font-size: 0.82em;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+}
+.jump-back-close:hover { background: var(--hover); color: var(--fg); }
+
+/* 历史修改版本列表 */
+.hist-cur-badge {
+  display: inline-block;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 0.78em;
+  padding: 0.1em 0.52em;
+  border-radius: 99px;
+  font-weight: 500;
+}
+.hist-meta-txt { font-size: 0.82em; color: var(--muted); }
+
 .pref-row { margin-bottom: 0.95em; }
 .pref-row > label { display: block; font-size: 0.86em; margin-bottom: 0.38em; color: var(--muted); }
 .theme-swatches { display: grid; grid-template-columns: repeat(6, 1fr); gap: 0.42em; }

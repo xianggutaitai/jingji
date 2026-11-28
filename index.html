@@ -280,8 +280,13 @@
         <div id="scEditCollapse" class="sc-edit-collapse" hidden>
           <textarea id="scTextInp" class="inp" rows="3" placeholder="卡片正文…"></textarea>
           <div style="display:flex;gap:.5em;margin-top:.5em">
-            <input id="scTitleInp" class="inp tiny" placeholder="出处 / 书名（选填）" style="flex:1.2"/>
-            <input id="scSigInp" class="inp tiny" placeholder="落款署名（自动记住）" style="flex:0.8"/>
+            <input id="scTitleInp" class="inp tiny" placeholder="出处 / 书名（选填）" style="flex:1.15"/>
+            <input id="scSigInp" class="inp tiny" placeholder="落款署名" style="flex:0.75"/>
+            <select id="scSizeSel" class="inp tiny" style="width:94px" title="卡片字号">
+              <option value="38">适中字</option>
+              <option value="45" selected>大字号</option>
+              <option value="52">特大字</option>
+            </select>
           </div>
         </div>
         <input id="scMetaInp" type="hidden"/>
@@ -307,7 +312,24 @@
     </div>
   </div>
 
-  <!-- ══════════════ 弹窗 5：删除二次确认 ══════════════ -->
+  <!-- ══════════════ 弹窗 5：历史修改版本恢复 ══════════════ -->
+  <div id="historyModal" class="modal-backdrop" hidden>
+    <div class="modal-panel" style="max-width:600px">
+      <div class="modal-head">
+        <h3>历史修改版本</h3>
+        <button type="button" class="modal-close" data-close="historyModal">✕</button>
+      </div>
+      <div id="historyModalBody" class="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- ══════════════ 笔记链接跳转返回浮条 ══════════════ -->
+  <div id="jumpBackBar" class="jump-back-bar" hidden>
+    <button type="button" class="jump-back-btn" id="btnJumpBack">↩ 返回刚才的笔记</button>
+    <button type="button" class="jump-back-close" id="btnJumpBackClose" title="关闭">✕</button>
+  </div>
+
+  <!-- ══════════════ 弹窗 6：删除二次确认 ══════════════ -->
   <div id="confirmModal" class="modal-backdrop" hidden>
     <div class="modal-panel" style="max-width:360px">
       <div class="modal-body" style="padding:1.45em 1.4em 1.25em">

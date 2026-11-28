@@ -18,6 +18,8 @@ window.JingJiMarkdown = (() => {
 
   function safeUrl(rawUrl) {
     const s = String(rawUrl || '').trim();
+    const mNote = s.match(/^(?:https?:\/\/[^#\s]+)?#note\/([A-Za-z0-9_-]{3,80})$/i);
+    if (mNote) return `#note/${mNote[1]}`;
     const mMedia = s.match(/^(?:\.\/|\/)?api\/media\/([a-f0-9]{16,64}\.[a-z0-9]{2,5})$/i);
     if (mMedia) return `./api/media/${mMedia[1].toLowerCase()}`;
     if (/^(?:https?:\/\/|mailto:|#)/i.test(s)) return s;
@@ -45,10 +47,15 @@ window.JingJiMarkdown = (() => {
       return stash(`<img class="jj-inline-img" src="${escHtml(clean)}" alt="${escHtml(alt)}" loading="lazy"${dataAsset}/>`);
     });
 
-    // 语音备忘录链接 [🎙 ...](./api/media/xxx.m4a) 或普通安全链接
+    // 语音备忘录链接 [🎙 ...](./api/media/xxx.m4a)、笔记内跳超链接 [↗ ...](#note/id) 或普通安全链接
     s = s.replace(/\[([^\]]+)\]\(([^)\n]+)\)/g, (_, label, url) => {
       const clean = safeUrl(url);
       if (!clean) return escHtml(label);
+      const noteMatch = clean.match(/^#note\/([A-Za-z0-9_-]{3,80})$/);
+      if (noteMatch) {
+        const nid = noteMatch[1];
+        return stash(`<a class="jj-note-link" href="#note/${escHtml(nid)}" data-note-id="${escHtml(nid)}">${escHtml(label)}</a>`);
+      }
       if (/\.(?:m4a|mp3|wav|ogg)$/i.test(clean)) {
         const assetMatch = clean.match(/\/api\/media\/([^/?#]+)$/);
         const dataAsset = assetMatch ? ` data-asset="${escHtml(assetMatch[1])}"` : '';
@@ -711,6 +718,13 @@ window.JingJiEditor = class JingJiEditor {
         return;
       }
 
+      const nlink = e.target.closest('a.jj-note-link');
+      if (nlink && (e.ctrlKey || e.metaKey) && window.JingJiApp?.jumpToNote) {
+        e.preventDefault();
+        window.JingJiApp.jumpToNote(nlink.getAttribute('data-note-id'));
+        return;
+      }
+
       const wlink = e.target.closest('.jj-wikilink');
       if (wlink && window.JingJiApp?.openByTitle) {
         window.JingJiApp.openByTitle(wlink.getAttribute('data-wikilink'));
@@ -751,7 +765,20 @@ window.JingJiEditor = class JingJiEditor {
         const text = e.clipboardData?.getData('text/plain') || '';
         if (text) {
           e.preventDefault();
-          if (/\n|^(?:#{1,4}\s|[-*+]\s|\d+\.\s|>\s|```|\|)/m.test(text)) {
+          const trimmed = text.trim();
+          const soloNoteUrl = trimmed.match(/^(?:https?:\/\/[^#\s]+)?#note\/([A-Za-z0-9_-]{3,80})$/i);
+          if (soloNoteUrl && !text.includes('\n')) {
+            const nid = soloNoteUrl[1];
+            const label = window.JingJiApp?.getNoteLinkLabel?.(nid) || '↗ 关联笔记';
+            const htmlLink = `<a class="jj-note-link" href="#note/${window.JingJiMarkdown.escHtml(nid)}" data-note-id="${window.JingJiMarkdown.escHtml(nid)}">${window.JingJiMarkdown.escHtml(label)}</a>&nbsp;`;
+            document.execCommand('insertHTML', false, htmlLink);
+          } else if (!text.includes('\n') && /\[[^\]]+\]\((?:https?:\/\/[^)\s]*)?#note\/[A-Za-z0-9_-]{3,80}\)/i.test(text)) {
+            const htmlInline = text.replace(
+              /\[([^\]]+)\]\((?:https?:\/\/[^)\s]*)?#note\/([A-Za-z0-9_-]{3,80})\)/gi,
+              (_, lbl, nid) => `<a class="jj-note-link" href="#note/${window.JingJiMarkdown.escHtml(nid)}" data-note-id="${window.JingJiMarkdown.escHtml(nid)}">${window.JingJiMarkdown.escHtml(lbl)}</a>`
+            ) + '&nbsp;';
+            document.execCommand('insertHTML', false, htmlInline);
+          } else if (/\n|^(?:#{1,4}\s|[-*+]\s|\d+\.\s|>\s|```|\|)/m.test(text)) {
             const htmlFrag = window.JingJiMarkdown.mdToHtml(text, { forEditor: true });
             document.execCommand('insertHTML', false, htmlFrag);
           } else {

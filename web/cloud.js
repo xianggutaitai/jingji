@@ -964,13 +964,19 @@ window.JingJiCloud = (() => {
         base.trashedAt = base.trashed ? now : 0;
       }
 
-      if (prev && prev.content !== base.content && Math.abs((base.content || '').length - (prev.content || '').length) >= 30) {
+      if (prev && prev.content !== base.content && (prev.content || '').trim()) {
         const hist = (await idbGet('history', nid)) || [];
-        hist.unshift({
-          versionId: `${prev.mt || now}`, mt: prev.mt || now, title: prev.title || '',
-          excerpt: makeExcerpt(prev.content || '', 100), charCount: (prev.content || '').length, content: prev.content || '',
-        });
-        await idbSet('history', nid, hist.slice(0, 15));
+        if (!hist.length || hist[0].content !== prev.content) {
+          hist.unshift({
+            versionId: `${prev.mt || now}-${Math.random().toString(16).slice(2, 8)}`,
+            mt: prev.mt || now,
+            title: prev.title || '',
+            excerpt: makeExcerpt(prev.content || '', 100),
+            charCount: (prev.content || '').length,
+            content: prev.content || '',
+          });
+          await idbSet('history', nid, hist.slice(0, 25));
+        }
       }
 
       base.mt = now;
@@ -1015,11 +1021,28 @@ window.JingJiCloud = (() => {
       const snap = hist.find(x => String(x.versionId) === String(versionId));
       const note = await idbGet('notes', nid);
       if (!snap || !note) return jsonResp({ ok: false, error: '未找到版本' }, 404);
-      note.title = snap.title || note.title;
+      const now = Date.now();
+      if (note.content && note.content !== snap.content) {
+        hist.unshift({
+          versionId: `${note.mt || now}-${Math.random().toString(16).slice(2, 8)}`,
+          mt: note.mt || now,
+          title: note.title || '',
+          excerpt: makeExcerpt(note.content || '', 100),
+          charCount: (note.content || '').length,
+          content: note.content || '',
+        });
+        await idbSet('history', nid, hist.slice(0, 25));
+      }
+      const prevInline = new Set(extractInlineTags(note.content || ''));
+      const keptManual = (note.tags || []).filter(t => !prevInline.has(t));
+      note.title = snap.title !== undefined ? snap.title : note.title;
       note.content = snap.content || '';
-      note.mt = Date.now();
+      note.tags = [...new Set([...keptManual, ...extractInlineTags(note.content)].filter(Boolean))];
+      note.mt = now;
       note.hash = await computeNoteHash(note);
       note.excerpt = makeExcerpt(note.content);
+      note.assets = extractAssets(note.content);
+      note.charCount = note.content.length;
       await idbSet('notes', nid, note);
       scheduleStandaloneSync(1800);
       return jsonResp({ ok: true, note });

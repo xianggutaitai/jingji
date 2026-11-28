@@ -1,22 +1,27 @@
-/* ══════════════ 静记 · 六主题艺术分享卡片工坊 (share-card.js) ══════════════
- * 承袭「静读」经典六款画布视觉基因：
- * 1. 暖白书笺 (paper)    2. 深夜墨黑 (ink)      3. 女神异闻录 (persona)
- * 4. 成为巴菲特 (oldmoney) 5. 箭术与禅心 (zen)    6. 黑天鹅·反脆弱 (taleb · 刻纹骰子与复利路径)
- * 支持 1080px 高清 PNG 本机实时渲染、一键复制图片到剪贴板、下载保存及手机原生系统分享。
+/* ══════════════ 无念 · 六主题大字艺术分享卡片工坊 (share-card.js) ══════════════
+ * 视觉规范：
+ * - 默认采用 1080px 宽画布 + 45px 舒朗大字号（每行约 20 个汉字，对齐段永平经典语录卡阅读比例）
+ * - 六款主题：
+ *   1. 禅心 (zen)      — 宣纸微纹 · 水墨圆相与朱砂闲章
+ *   2. 素笺 (paper)    — 暖白棉纸 · 经典双引号书摘
+ *   3. 墨黑 (ink)      — 暖炭黑底 · 香槟金双引号与右上日期（经典大字语录风）
+ *   4. 反脆弱 (taleb)  — 刻纹双色立方与非线性复利尾迹
+ *   5. 巴菲特 (oldmoney)— 伯克希尔致股东信古典双线雕版笺 · 滚雪球复利弧线与勃艮第红印
+ *   6. 红黑 (persona)  — 高对比先锋几何斜切海报
  */
 'use strict';
 
 window.JingJiShareCard = (() => {
   const PALETTES = {
-    paper:    { bg: '#f4efe5', fg: '#302f29', muted: '#898475', accent: '#a85a34', line: '#d4cbb9' },
-    ink:      { bg: '#202428', fg: '#eee8da', muted: '#9ea29a', accent: '#c8a97e', line: '#454a4d' },
+    zen:      { bg: '#f2efe6', fg: '#2d342e', muted: '#7a8071', accent: '#a64d3c', line: '#d4d3c5' },
+    paper:    { bg: '#f5f0e6', fg: '#2b2a25', muted: '#857f70', accent: '#a65834', line: '#d8cfc0' },
+    ink:      { bg: '#1d1d1b', fg: '#e6dfc8', muted: '#a39c88', accent: '#d8cca3', line: '#383733' },
+    taleb:    { bg: '#f2f0e9', fg: '#262b2b', muted: '#73766e', accent: '#97876b', line: '#d6d3ca' },
+    oldmoney: { bg: '#f6f0e4', fg: '#162736', muted: '#766750', accent: '#8c2624', line: '#d4c6ae' },
     persona:  { bg: '#e82332', fg: '#fff9ec', muted: '#e5ddd0', accent: '#ffdd41', line: '#635b53' },
-    oldmoney: { bg: '#e79312', fg: '#191919', muted: '#513c20', accent: '#bc3020', line: '#a36e22' },
-    zen:      { bg: '#f0eee4', fg: '#333a34', muted: '#7b8070', accent: '#a64d3c', line: '#cecec0' },
-    taleb:    { bg: '#f2f0e9', fg: '#292e2e', muted: '#74766e', accent: '#97876b', line: '#d6d3ca' },
   };
 
-  const SERIF = '"Songti SC", "STSong", "SimSun", "Source Han Serif SC", Georgia, serif';
+  const SERIF = '"Source Han Serif SC", "Noto Serif SC", "Songti SC", "STSong", "SimSun", Georgia, serif';
   const SANS  = '"Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif';
 
   let curBlob = null;
@@ -40,64 +45,169 @@ window.JingJiShareCard = (() => {
     }), color);
   }
 
-  function paintBuffettProfile(ctx, x, y) {
+  function drawQuoteMark(ctx, x, y, color, scale = 1) {
     ctx.save();
     ctx.translate(x, y);
-    poly(ctx, [
-      [94,29],[145,7],[201,8],[247,31],[274,71],[281,116],[270,160],
-      [250,193],[254,218],[309,270],[103,270],[133,221],[119,209],[89,207],
-      [76,195],[79,179],[64,174],[65,156],[48,148],[70,120],[73,90],[91,62]
-    ], '#18191b');
-    ctx.strokeStyle = '#bd801c';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.moveTo(78,116); ctx.lineTo(157,105); ctx.lineTo(195,104);
-    ctx.moveTo(79,117); ctx.lineTo(79,137); ctx.lineTo(107,137); ctx.lineTo(113,113);
-    ctx.moveTo(157,106); ctx.lineTo(153,129); ctx.lineTo(122,132); ctx.lineTo(120,113);
-    ctx.moveTo(186,112); ctx.lineTo(200,108); ctx.lineTo(210,119); ctx.lineTo(207,142); ctx.lineTo(194,153); ctx.lineTo(184,147);
-    ctx.moveTo(132,219); ctx.lineTo(170,239); ctx.lineTo(252,215);
-    ctx.moveTo(170,239); ctx.lineTo(158,270); ctx.moveTo(173,246); ctx.lineTo(230,270);
-    ctx.stroke();
-    const nodes = [[114,43,5],[157,24,4],[197,41,8],[237,68,5],[134,82,8],[174,66,4],[215,104,5],[253,120,8],[229,158,5],[174,176,7]];
-    ctx.strokeStyle = '#f8eedb80';
-    ctx.lineWidth = 0.8;
-    for (const [a, b] of [[0,1],[0,4],[1,2],[2,3],[2,5],[3,6],[4,5],[5,6],[6,7],[7,8],[8,9],[5,9],[2,7]]) {
-      ctx.beginPath(); ctx.moveTo(nodes[a][0], nodes[a][1]); ctx.lineTo(nodes[b][0], nodes[b][1]); ctx.stroke();
-    }
-    for (const [nx, ny, r] of nodes) {
-      ctx.fillStyle = '#f8f0df';
-      ctx.beginPath(); ctx.arc(nx, ny, r, 0, Math.PI * 2); ctx.fill();
+    ctx.scale(scale, scale);
+    ctx.fillStyle = color;
+    for (const dx of [0, 38]) {
+      ctx.beginPath();
+      ctx.arc(dx + 14, 38, 13.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(dx + 3, 35);
+      ctx.quadraticCurveTo(dx + 4, 10, dx + 24, 0);
+      ctx.lineTo(dx + 28, 7);
+      ctx.quadraticCurveTo(dx + 15, 16, dx + 16, 32);
+      ctx.closePath();
+      ctx.fill();
     }
     ctx.restore();
   }
 
-  function paintEditionBackdrop(ctx, theme, W, height, pad) {
-    if (theme === 'persona') {
-      poly(ctx, [[0,0],[W,0],[W,30],[0,96]], '#161616');
-      poly(ctx, [[68,253],[W-60,218],[W-72,height-55],[47,height-26]], '#151515');
-      poly(ctx, [[92,84],[295,73],[276,158],[76,177]], '#fff9ec');
-      ctx.save(); ctx.translate(118,147); ctx.rotate(-0.04);
-      ctx.fillStyle = '#161616'; ctx.font = 'bold 96px Georgia, serif'; ctx.fillText('“', 0, 26); ctx.restore();
-      star(ctx, 886, 134, 72, '#fff9ec'); star(ctx, 886, 134, 44, '#151515');
-      star(ctx, 970, 211, 23, '#ffdd41');
-      poly(ctx, [[16,322],[43,294],[40,458],[10,485]], '#fff9ec');
-      ctx.fillStyle = '#ffdd41'; ctx.fillRect(W - 34, height - 208, 10, 110);
+  function drawClassicalFrame(ctx, W, H, outerColor, innerColor) {
+    const m1 = 32, m2 = 42, c = 16;
+    ctx.save();
+    ctx.strokeStyle = outerColor;
+    ctx.lineWidth = 2.2;
+    ctx.strokeRect(m1, m1, W - m1 * 2, H - m1 * 2);
+
+    ctx.strokeStyle = innerColor;
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    // 经典雕版证券内凹圆角框
+    ctx.moveTo(m2 + c, m2);
+    ctx.lineTo(W - m2 - c, m2);
+    ctx.arc(W - m2, m2, c, Math.PI, Math.PI * 0.5, true);
+    ctx.lineTo(W - m2, H - m2 - c);
+    ctx.arc(W - m2, H - m2, c, Math.PI * 1.5, Math.PI, true);
+    ctx.lineTo(m2 + c, H - m2);
+    ctx.arc(m2, H - m2, c, 0, Math.PI * 1.5, true);
+    ctx.lineTo(m2, m2 + c);
+    ctx.arc(m2, m2, c, Math.PI * 0.5, 0, true);
+    ctx.closePath();
+    ctx.stroke();
+
+    // 四角细微菱星缀饰
+    ctx.fillStyle = innerColor;
+    for (const [cx, cy] of [[m2 + 6, m2 + 6], [W - m2 - 6, m2 + 6], [m2 + 6, H - m2 - 6], [W - m2 - 6, H - m2 - 6]]) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function paintBuffettEdition(ctx, W, height, pad, dateShort) {
+    // 1. 细腻古典棉纸横纹肌理
+    ctx.fillStyle = '#7d694c09';
+    for (let y = 46; y < height - 46; y += 7) {
+      ctx.fillRect(44, y, W - 88, 1);
+    }
+
+    // 2. 伯克希尔雕版双线外框（牛津深蓝 + 古铜金内线）
+    drawClassicalFrame(ctx, W, height, '#1d3244', '#b49a6e');
+
+    // 3. 顶部致股东信经典刊头栏 (Masthead)
+    const headY = 98;
+    ctx.fillStyle = '#1d3244';
+    ctx.fillRect(pad, headY - 26, W - pad * 2, 2);
+    ctx.fillStyle = '#b49a6e';
+    ctx.fillRect(pad, headY - 20, W - pad * 2, 0.9);
+
+    ctx.font = `600 18px Georgia, ${SERIF}`;
+    ctx.fillStyle = '#766750';
+    ctx.fillText('OMAHA  ·  VALUE & COMPOUNDING', pad, headY + 6);
+
+    if (dateShort) {
+      ctx.textAlign = 'right';
+      ctx.font = `20px Georgia, ${SERIF}`;
+      ctx.fillStyle = '#766750';
+      ctx.fillText(dateShort, W - pad, headY + 6);
+      ctx.textAlign = 'left';
+    }
+
+    ctx.fillStyle = '#cfc1a7';
+    ctx.fillRect(pad, headY + 22, W - pad * 2, 1);
+
+    // 4. 左上勃艮第红古典双引号 + 右上「滚雪球复利弧」微章
+    drawQuoteMark(ctx, pad, headY + 48, '#8c2624', 0.96);
+
+    // 右上极简几何复利雪球弧（长坡厚雪意象，优雅克制）
+    ctx.save();
+    ctx.translate(W - pad - 138, headY + 92);
+    ctx.strokeStyle = '#b49a6e88';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(136, 0);
+    ctx.stroke();
+
+    ctx.strokeStyle = '#8c2624';
+    ctx.lineWidth = 2.0;
+    ctx.beginPath();
+    for (let i = 0; i <= 48; i++) {
+      const t = i / 48;
+      const x = t * 132;
+      const y = -46 * Math.expm1(2.9 * t) / Math.expm1(2.9);
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+
+    for (const [tx, r, col] of [[0.22, 2.5, '#b49a6e'], [0.52, 3.6, '#b49a6e'], [0.80, 5.0, '#8c2624'], [1.0, 7.2, '#162736']]) {
+      const px = tx * 132;
+      const py = -46 * Math.expm1(2.9 * tx) / Math.expm1(2.9);
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.arc(px, py, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function paintEditionBackdrop(ctx, theme, W, height, pad, dateShort) {
+    if (theme === 'oldmoney') {
+      paintBuffettEdition(ctx, W, height, pad, dateShort);
       return true;
     }
-    if (theme === 'oldmoney') {
-      ctx.strokeStyle = '#ffe4a72b'; ctx.lineWidth = 0.7;
-      for (let i = 0; i < 12; i++) {
-        ctx.beginPath(); ctx.moveTo(W - 400 + i * 34, 0); ctx.lineTo(W - 400 + i * 34, 290); ctx.stroke();
-        ctx.beginPath(); ctx.moveTo(W - 405, i * 26); ctx.lineTo(W, i * 26); ctx.stroke();
+    if (theme === 'ink') {
+      // 致敬用户上传的经典大字黑金语录卡：左上香槟圆润双引号 + 右上清爽斜杠日期
+      drawQuoteMark(ctx, pad, 86, '#d8cca3', 1.08);
+      if (dateShort) {
+        ctx.textAlign = 'right';
+        ctx.font = `29px ${SANS}`;
+        ctx.fillStyle = '#c8be9e';
+        ctx.fillText(dateShort, W - pad, 128);
+        ctx.textAlign = 'left';
       }
-      paintBuffettProfile(ctx, W - 394, 20);
-      ctx.fillStyle = '#bc3020'; ctx.font = 'bold 178px Georgia, serif'; ctx.fillText('“', pad - 9, 251);
-      ctx.fillStyle = '#fff1d4'; ctx.fillRect(pad, 77, 62, 6);
-      ctx.fillStyle = '#191919'; ctx.fillRect(0, height - 18, W, 18);
+      return true;
+    }
+    if (theme === 'paper') {
+      drawQuoteMark(ctx, pad, 86, '#a65834', 1.04);
+      if (dateShort) {
+        ctx.textAlign = 'right';
+        ctx.font = `26px ${SANS}`;
+        ctx.fillStyle = '#8d8677';
+        ctx.fillText(dateShort, W - pad, 126);
+        ctx.textAlign = 'left';
+      }
+      return true;
+    }
+    if (theme === 'persona') {
+      poly(ctx, [[0,0],[W,0],[W,28],[0,88]], '#161616');
+      poly(ctx, [[54,212],[W-48,184],[W-58,height-52],[38,height-26]], '#151515');
+      poly(ctx, [[82,74],[268,64],[252,144],[68,160]], '#fff9ec');
+      ctx.save(); ctx.translate(106,132); ctx.rotate(-0.04);
+      ctx.fillStyle = '#161616'; ctx.font = 'bold 90px Georgia, serif'; ctx.fillText('“', 0, 24); ctx.restore();
+      star(ctx, 896, 122, 64, '#fff9ec'); star(ctx, 896, 122, 39, '#151515');
+      star(ctx, 972, 190, 21, '#ffdd41');
+      poly(ctx, [[14,290],[38,266],[35,420],[10,445]], '#fff9ec');
+      ctx.fillStyle = '#ffdd41'; ctx.fillRect(W - 30, height - 198, 9, 102);
       return true;
     }
     if (theme === 'taleb') {
-      ctx.save(); ctx.translate(pad + 4, 102);
+      ctx.save(); ctx.translate(pad + 2, 74);
+      ctx.scale(0.86, 0.86);
       poly(ctx, [[0,31],[54,0],[108,31],[54,62]], '#faf9f5');
       poly(ctx, [[0,31],[54,62],[54,126],[0,95]], '#e5e3db');
       poly(ctx, [[54,62],[108,31],[108,95],[54,126]], '#202627');
@@ -109,36 +219,41 @@ window.JingJiShareCard = (() => {
       for (const [x, y] of [[13,48],[41,64],[27,79],[13,94],[41,110]]) {
         ctx.beginPath(); ctx.ellipse(x, y, 2.7, 3.3, -0.35, 0, Math.PI * 2); ctx.fill();
       }
-      ctx.strokeStyle = '#b3a58a'; ctx.lineWidth = 1.2;
-      ctx.beginPath(); ctx.moveTo(66,98);
-      ctx.bezierCurveTo(76,101,93,89,96,80);
-      ctx.bezierCurveTo(99,71,88,67,89,60);
-      ctx.bezierCurveTo(90,53,96,52,98,56);
-      ctx.moveTo(98,56); ctx.lineTo(102,56);
-      ctx.moveTo(66,98); ctx.bezierCurveTo(73,93,75,86,80,84);
-      ctx.bezierCurveTo(79,91,86,89,89,86); ctx.stroke();
       ctx.restore();
+      if (dateShort) {
+        ctx.textAlign = 'right';
+        ctx.font = `25px ${SANS}`;
+        ctx.fillStyle = '#7c7e75';
+        ctx.fillText(dateShort, W - pad, 128);
+        ctx.textAlign = 'left';
+      }
       return true;
     }
     if (theme === 'zen') {
       ctx.fillStyle = '#55583a08';
-      for (let i = 0; i < Math.ceil(height * 1.4); i++) {
+      for (let i = 0; i < Math.ceil(height * 1.2); i++) {
         const x = (i * 137.508) % W, y = (i * 73.137) % height;
         ctx.fillRect(x, y, 1 + (i % 4), 0.65);
       }
-      ctx.save(); ctx.translate(W - 221, 163);
-      for (let ring = 0; ring < 7; ring++) {
+      // 右上空灵水墨圆相（收敛尺寸与位置，绝不遮挡大字号正文）
+      ctx.save(); ctx.translate(W - pad - 54, 128);
+      for (let ring = 0; ring < 6; ring++) {
         ctx.beginPath();
         for (let j = 0; j <= 95; j++) {
-          const angle = 0.28 + (j / 95) * Math.PI * 1.79;
-          const r = 75 + Math.sin(angle * 3) * 3 + Math.cos(angle * 7) * 1.8 + ring * 1.1;
-          const x = Math.cos(angle) * r, y = Math.sin(angle) * r * 0.94;
+          const angle = 0.30 + (j / 95) * Math.PI * 1.78;
+          const r = 46 + Math.sin(angle * 3) * 2.1 + Math.cos(angle * 7) * 1.2 + ring * 0.85;
+          const x = Math.cos(angle) * r, y = Math.sin(angle) * r * 0.95;
           if (j === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
         }
-        ctx.strokeStyle = ring % 2 ? '#38413645' : '#38413670';
-        ctx.lineWidth = 2.8; ctx.stroke();
+        ctx.strokeStyle = ring % 2 ? '#3841363c' : '#38413666';
+        ctx.lineWidth = 2.2; ctx.stroke();
       }
       ctx.restore();
+      if (dateShort) {
+        ctx.font = `25px ${SANS}`;
+        ctx.fillStyle = '#858a7b';
+        ctx.fillText(dateShort, pad, 132);
+      }
       return true;
     }
     return false;
@@ -173,6 +288,7 @@ window.JingJiShareCard = (() => {
   function cleanMdForCard(raw) {
     return String(raw || '')
       .replace(/!\[[^\]]*\]\([^)]+\)/g, '')
+      .replace(/\[([^\]]+)\]\([^)\n]+\)/g, (_, lbl) => lbl.replace(/^↗\s*/, ''))
       .replace(/^\s*#{1,4}\s+/gm, '')
       .replace(/^\s*[-*+]\s+\[([ xX])\]\s+/gm, (_, c) => (c.toLowerCase() === 'x' ? '☑ ' : '☐ '))
       .replace(/^\s*[-*+]\s+/gm, '• ')
@@ -190,45 +306,49 @@ window.JingJiShareCard = (() => {
     const canvas = document.createElement('canvas');
     const ctx = canvas.getContext('2d');
     const W = 1080;
-    const isSpecial = ['persona', 'oldmoney', 'zen', 'taleb'].includes(opts.theme);
-    const pad = isSpecial ? 132 : 106;
+    const pad = opts.theme === 'persona' ? 104 : (opts.theme === 'oldmoney' ? 98 : 92);
     const width = W - pad * 2;
-    const baseSz = Number(opts.size || 36);
-    const pal = PALETTES[opts.theme] || PALETTES.paper;
-    const isBoldSans = ['persona', 'oldmoney'].includes(opts.theme);
+    const baseSz = Number(opts.size || 45);
+    const pal = PALETTES[opts.theme] || PALETTES.zen;
 
-    ctx.font = `28px ${SANS}`;
+    // 墨黑、素笺、红黑采用清朗无衬线黑体（与参考语录图一致）；禅心、巴菲特、反脆弱采用雅致衬线宋刻体
+    const useSansBody = ['ink', 'paper', 'persona'].includes(opts.theme);
+    const bodyWeight = opts.theme === 'persona' ? '600 ' : '400 ';
+    const bodyFamily = useSansBody ? SANS : SERIF;
+
+    ctx.font = `30px ${SANS}`;
     const noteLines = opts.thought ? wrapLines(ctx, opts.thought, width - 34) : [];
 
-    ctx.font = `31px ${SERIF}`;
+    ctx.font = `32px ${SERIF}`;
     const titleLines = opts.title ? wrapLines(ctx, opts.title, width) : [];
 
-    ctx.font = `22px ${SANS}`;
+    ctx.font = `23px ${SANS}`;
     const metaLines = opts.meta ? wrapLines(ctx, opts.meta, width) : [];
 
-    const sigLines = opts.signature ? wrapLines(ctx, opts.signature, width - 200) : [];
+    const sigLines = opts.signature ? wrapLines(ctx, opts.signature, width - 220) : [];
 
-    const noteH = noteLines.length ? noteLines.length * 48 + 70 : 0;
-    const sourceH = (titleLines.length ? titleLines.length * 48 : 0) + (metaLines.length ? metaLines.length * 36 : 0) + (titleLines.length || metaLines.length ? 46 : 16);
-    const bottomH = Math.max(136, sigLines.length * 32 + 92) + (opts.theme === 'taleb' ? 170 : 0);
-    const topSpace = isSpecial ? 368 : 296;
+    const noteH = noteLines.length ? noteLines.length * 50 + 66 : 0;
+    const hasSource = titleLines.length > 0 || metaLines.length > 0;
+    const sourceH = (titleLines.length ? titleLines.length * 50 : 0) + (metaLines.length ? metaLines.length * 36 : 0) + (hasSource ? 48 : 8);
+    const bottomH = Math.max(128, sigLines.length * 32 + 88) + (opts.theme === 'taleb' ? 140 : 0) + (opts.theme === 'oldmoney' ? 22 : 0);
+    const topSpace = opts.theme === 'oldmoney' ? 286 : (opts.theme === 'persona' ? 276 : 244);
     const minH = opts.format === 'portrait' ? 1440 : opts.format === 'square' ? 1080 : 0;
 
     let fontSz = baseSz;
-    let bodyFont = isBoldSans ? `bold ${fontSz}px ${SANS}` : `${fontSz}px ${SERIF}`;
-    let leading = fontSz * 1.86;
+    let bodyFont = `${bodyWeight}${fontSz}px ${bodyFamily}`;
+    let leading = Math.round(fontSz * 1.72);
     let bodyLines = [];
     let height = 0;
 
-    const candidateSizes = [...new Set([baseSz, 32, 28, 24].filter(s => s <= baseSz))];
+    const candidateSizes = [...new Set([baseSz, 40, 35, 30, 25].filter(s => s <= baseSz))];
     for (const sz of candidateSizes) {
       fontSz = sz;
-      bodyFont = isBoldSans ? `bold ${fontSz}px ${SANS}` : `${fontSz}px ${SERIF}`;
-      leading = fontSz * 1.84;
+      bodyFont = `${bodyWeight}${fontSz}px ${bodyFamily}`;
+      leading = Math.round(fontSz * 1.72);
       ctx.font = bodyFont;
       bodyLines = wrapLines(ctx, opts.text, width);
       height = Math.ceil(Math.max(minH, topSpace + bodyLines.length * leading + noteH + sourceH + bottomH));
-      if (height <= 13500) break;
+      if (height <= 13800) break;
     }
     if (height > 15500) {
       const maxLines = Math.max(20, Math.floor((14500 - topSpace - noteH - sourceH - bottomH) / leading));
@@ -243,23 +363,10 @@ window.JingJiShareCard = (() => {
     ctx.fillStyle = pal.bg;
     ctx.fillRect(0, 0, W, height);
 
-    const special = paintEditionBackdrop(ctx, opts.theme, W, height, pad);
-    if (!special) {
-      ctx.fillStyle = pal.accent;
-      ctx.fillRect(pad, 70, 36, 3);
-      ctx.font = `19px ${SANS}`;
-      ctx.fillStyle = pal.muted;
-      ctx.fillText('无 念   /   随 起 随 记', pad + 54, 80);
-      ctx.textAlign = 'right';
-      ctx.fillText('WU NIAN', W - pad, 80);
-      ctx.textAlign = 'left';
-      ctx.font = '144px Georgia, serif';
-      ctx.fillStyle = pal.accent;
-      ctx.fillText('“', pad - 8, 236);
-    }
+    paintEditionBackdrop(ctx, opts.theme, W, height, pad, opts.dateShort || '');
 
     const extra = Math.max(0, height - (topSpace + bodyH + noteH + sourceH + bottomH));
-    let y = topSpace - 20 + extra * 0.35;
+    let y = topSpace + extra * 0.35;
     ctx.fillStyle = pal.fg;
     ctx.font = bodyFont;
     for (const ln of bodyLines) {
@@ -268,32 +375,32 @@ window.JingJiShareCard = (() => {
     }
 
     if (noteLines.length) {
-      y += 22;
+      y += 20;
       ctx.fillStyle = pal.accent;
-      ctx.fillRect(pad, y - 24, 3, noteLines.length * 48);
-      ctx.font = `28px ${SANS}`;
+      ctx.fillRect(pad, y - 26, 3, noteLines.length * 50);
+      ctx.font = `30px ${SANS}`;
       ctx.fillStyle = pal.muted;
       for (const ln of noteLines) {
         ctx.fillText(ln, pad + 32, y);
-        y += 48;
+        y += 50;
       }
     }
 
     y = height - bottomH - sourceH + 34;
-    if (titleLines.length || metaLines.length) {
+    if (hasSource) {
       ctx.fillStyle = pal.accent;
-      ctx.fillRect(pad, y - 38, 52, 2);
+      ctx.fillRect(pad, y - 38, 48, 2.2);
     }
     if (titleLines.length) {
-      ctx.font = `31px ${SERIF}`;
+      ctx.font = `32px ${SERIF}`;
       ctx.fillStyle = pal.fg;
       for (const ln of titleLines) {
         ctx.fillText(ln, pad, y);
-        y += 48;
+        y += 50;
       }
     }
     if (metaLines.length) {
-      ctx.font = `22px ${SANS}`;
+      ctx.font = `23px ${SANS}`;
       ctx.fillStyle = pal.muted;
       for (const ln of metaLines) {
         ctx.fillText(ln, pad, y);
@@ -301,7 +408,7 @@ window.JingJiShareCard = (() => {
       }
     }
 
-    const ruleY = height - bottomH + 24;
+    const ruleY = height - bottomH + 22;
     ctx.fillStyle = pal.line;
     ctx.fillRect(pad, ruleY, width, 1);
 
@@ -310,16 +417,20 @@ window.JingJiShareCard = (() => {
       ctx.moveTo(W - pad - 15, ruleY - 5); ctx.lineTo(W - pad, ruleY); ctx.lineTo(W - pad - 15, ruleY + 5);
       for (let i = 0; i < 3; i++) { ctx.moveTo(pad + 10 + i * 9, ruleY); ctx.lineTo(pad + i * 9, ruleY - 8); }
       ctx.stroke();
-      ctx.strokeStyle = '#a64d3c'; ctx.lineWidth = 1.5; ctx.strokeRect(pad, ruleY + 25, 34, 34);
-      ctx.fillStyle = '#a64d3c'; ctx.font = `23px ${SERIF}`; ctx.fillText('无', pad + 5, ruleY + 51);
+      ctx.strokeStyle = '#a64d3c'; ctx.lineWidth = 1.5; ctx.strokeRect(pad, ruleY + 22, 34, 34);
+      ctx.fillStyle = '#a64d3c'; ctx.font = `23px ${SERIF}`; ctx.fillText('无', pad + 5, ruleY + 48);
+    } else if (opts.theme === 'oldmoney') {
+      ctx.strokeStyle = '#8c2624'; ctx.lineWidth = 1.5; ctx.strokeRect(pad, ruleY + 20, 62, 32);
+      ctx.fillStyle = '#8c2624'; ctx.font = `21px ${SERIF}`; ctx.fillText('复利', pad + 9, ruleY + 44);
+      ctx.fillStyle = pal.muted; ctx.font = `20px ${SERIF}`; ctx.fillText('长期主义 · 守正出奇', pad + 76, ruleY + 44);
     } else {
       ctx.fillStyle = pal.muted;
-      ctx.font = `20px ${SANS}`;
-      ctx.fillText(special ? '无 念' : '心 无 挂 碍', pad, ruleY + 48);
+      ctx.font = `21px ${SANS}`;
+      ctx.fillText('无 念', pad, ruleY + 48);
     }
 
     ctx.fillStyle = pal.muted;
-    ctx.font = `20px ${SANS}`;
+    ctx.font = `22px ${SANS}`;
     ctx.textAlign = 'right';
     sigLines.forEach((ln, i) => ctx.fillText(ln, W - pad, ruleY + 48 + i * 32));
     ctx.textAlign = 'left';
@@ -360,6 +471,8 @@ window.JingJiShareCard = (() => {
     return canvas;
   }
 
+  let currentDateShort = '';
+
   function open(noteOrData) {
     const modal = document.getElementById('shareCardModal');
     if (!modal) return;
@@ -387,9 +500,9 @@ window.JingJiShareCard = (() => {
     if (titleEl) titleEl.value = autoTitle;
     if (thoughtEl) thoughtEl.value = '';
     const dt = new Date(Number(noteOrData.ct || noteOrData.mt || Date.now()));
-    const dateStr = `${dt.getFullYear()}.${String(dt.getMonth() + 1).padStart(2, '0')}.${String(dt.getDate()).padStart(2, '0')}`;
+    currentDateShort = `${dt.getFullYear()}/${String(dt.getMonth() + 1).padStart(2, '0')}/${String(dt.getDate()).padStart(2, '0')}`;
     const tagStr = (noteOrData.tags || []).slice(0, 3).map(t => '#' + t).join('  ');
-    if (metaEl) metaEl.value = [dateStr, tagStr].filter(Boolean).join('  ·  ');
+    if (metaEl) metaEl.value = tagStr;
 
     const savedSig = localStorage.getItem('jingji.share.sig') || '';
     if (sigEl) sigEl.value = savedSig;
@@ -402,7 +515,7 @@ window.JingJiShareCard = (() => {
     renderSeq++;
     const statusEl = document.getElementById('scStatusMsg');
     if (statusEl) statusEl.textContent = '正在生成…';
-    debounceTimer = setTimeout(doRender, 80);
+    debounceTimer = setTimeout(doRender, 70);
   }
 
   async function doRender() {
@@ -418,13 +531,14 @@ window.JingJiShareCard = (() => {
       const activeThemeBtn = document.querySelector('#scThemeList .sc-theme-btn.is-active');
       const theme = activeThemeBtn ? activeThemeBtn.dataset.theme : 'zen';
       const format = document.getElementById('scFormatSel')?.value || 'auto';
-      const size = Number(document.getElementById('scSizeSel')?.value || 36);
+      const size = Number(document.getElementById('scSizeSel')?.value || 45);
 
       await document.fonts?.ready;
       if (seq !== renderSeq) return;
 
       const canvas = drawCardCanvas({
         theme, format, size, text,
+        dateShort: currentDateShort,
         title: (document.getElementById('scTitleInp')?.value || '').trim(),
         thought: (document.getElementById('scThoughtInp')?.value || '').trim(),
         meta: (document.getElementById('scMetaInp')?.value || '').trim(),
@@ -483,7 +597,7 @@ window.JingJiShareCard = (() => {
         if (!curBlob) return;
         try {
           await navigator.clipboard.write([new ClipboardItem({ 'image/png': curBlob })]);
-          document.getElementById('scStatusMsg').textContent = '✓ 图片已复制到剪贴板，可直接 Ctrl+V 发送到微信/飞书！';
+          document.getElementById('scStatusMsg').textContent = '✓ 图片已复制到剪贴板，可直接粘贴发送！';
         } catch {
           document.getElementById('scStatusMsg').textContent = '当前浏览器限制剪贴板写图，请点击右侧「保存 PNG」';
         }
@@ -493,19 +607,21 @@ window.JingJiShareCard = (() => {
     const shareBtn = document.getElementById('btnScSysShare');
     if (shareBtn) {
       try {
-        shareBtn.hidden = !(navigator.canShare?.({ files: [new File([''], 'card.png', { type: 'image/png' })] }));
-      } catch { shareBtn.hidden = true; }
-      shareBtn.onclick = async () => {
-        if (!curBlob) return;
-        try {
-          await navigator.share({ files: [new File([curBlob], '无念卡片.png', { type: 'image/png' })] });
-        } catch { }
-      };
+        const probeFile = new File([new Uint8Array([1])], 'a.png', { type: 'image/png' });
+        if (navigator.canShare && navigator.canShare({ files: [probeFile] })) {
+          shareBtn.hidden = false;
+          shareBtn.onclick = async () => {
+            if (!curBlob) return;
+            const file = new File([curBlob], '无念分享卡片.png', { type: 'image/png' });
+            try { await navigator.share({ files: [file], title: '无念分享卡片' }); } catch { }
+          };
+        }
+      } catch { }
     }
   }
 
   document.addEventListener('DOMContentLoaded', bindEventsOnce);
   setTimeout(bindEventsOnce, 0);
 
-  return { open };
+  return { open, render: queueRender };
 })();
