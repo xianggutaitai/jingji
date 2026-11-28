@@ -523,6 +523,7 @@ window.JingJiEditor = class JingJiEditor {
     this.onUploadImage = options.onUploadImage || null;
     this.onOcrImage = options.onOcrImage || null;
     this.getSuggestions = options.getSuggestions || (() => ({ tags: [], notes: [] }));
+    this.rightSlotEl = options.rightSlotEl || null;
 
     this.mode = 'wysiwyg';
     this.isComposing = false;
@@ -542,29 +543,43 @@ window.JingJiEditor = class JingJiEditor {
 
     this.toolbar = document.createElement('div');
     this.toolbar.className = 'jje-toolbar';
+    this.toolsLeft = document.createElement('div');
+    this.toolsLeft.className = 'jje-tools-left';
+
     const tools = [
-      { cmd: 'tag', label: '# 标签', title: '插入 #标签' },
-      { cmd: 'bold', label: '粗体', title: '加粗 (Ctrl+B)', cls: 'is-bold' },
-      { cmd: 'highlight', label: '荧光', title: '重点标记' },
-      { cmd: 'quote', label: '引述', title: '引用块' },
-      { cmd: 'image', label: '插图', title: '上传或粘贴图片 (Ctrl+V)' },
-      { cmd: 'source', label: '源码', title: '切换 Markdown 源码 (Ctrl+/)', right: true },
+      {
+        cmd: 'tag',
+        title: '插入标签 (#)',
+        svg: '<svg class="zen-ico" viewBox="0 0 24 24"><path d="M5 9h14M4 15h14M10 4L8 20M16 4l-2 16"/></svg>',
+      },
+      {
+        cmd: 'bold',
+        title: '加粗 (Ctrl+B)',
+        svg: '<svg class="zen-ico" viewBox="0 0 24 24"><path d="M7 5h6.5a3.5 3.5 0 0 1 0 7H7V5Zm0 7h7.5a3.5 3.5 0 0 1 0 7H7v-7Z"/></svg>',
+      },
+      {
+        cmd: 'image',
+        title: '添加图片 (Ctrl+V)',
+        svg: '<svg class="zen-ico" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><circle cx="8.8" cy="9.5" r="1.4"/><path d="M4 17l4.8-4.5a1.2 1.2 0 0 1 1.7 0L14 16l2.4-2.2a1.2 1.2 0 0 1 1.6 0L20.5 16"/></svg>',
+      },
     ];
 
     for (const t of tools) {
-      if (t.sep) {
-        const sp = document.createElement('span');
-        sp.className = 'jje-sep';
-        this.toolbar.appendChild(sp);
-        continue;
-      }
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'jje-tbtn' + (t.cls ? ' ' + t.cls : '') + (t.right ? ' is-right' : '');
+      btn.className = 'jje-tbtn is-icon';
       btn.dataset.cmd = t.cmd;
-      btn.title = t.title || t.label;
-      btn.textContent = t.label;
-      this.toolbar.appendChild(btn);
+      btn.title = t.title;
+      btn.setAttribute('aria-label', t.title);
+      btn.innerHTML = t.svg;
+      this.toolsLeft.appendChild(btn);
+    }
+    this.toolbar.appendChild(this.toolsLeft);
+    if (this.rightSlotEl) {
+      const rightWrap = document.createElement('div');
+      rightWrap.className = 'jje-tools-right';
+      rightWrap.appendChild(this.rightSlotEl);
+      this.toolbar.appendChild(rightWrap);
     }
 
     this.fileInput = document.createElement('input');
@@ -581,20 +596,19 @@ window.JingJiEditor = class JingJiEditor {
 
     this.srcEl = document.createElement('textarea');
     this.srcEl.className = 'jje-source';
-    this.srcEl.placeholder = this.placeholder;
     this.srcEl.hidden = true;
 
     this.suggestEl = document.createElement('div');
     this.suggestEl.className = 'jje-suggest';
     this.suggestEl.hidden = true;
 
-    this.wrap.append(this.toolbar, this.richEl, this.srcEl, this.suggestEl, this.fileInput);
+    this.wrap.append(this.richEl, this.toolbar, this.suggestEl, this.fileInput);
     this.mountEl.appendChild(this.wrap);
   }
 
   _bindEvents() {
-    this.toolbar.addEventListener('mousedown', e => { if (e.target.closest('button')) e.preventDefault(); });
-    this.toolbar.addEventListener('click', e => {
+    this.toolsLeft.addEventListener('mousedown', e => { if (e.target.closest('button')) e.preventDefault(); });
+    this.toolsLeft.addEventListener('click', e => {
       const btn = e.target.closest('button[data-cmd]');
       if (btn) this.execCommand(btn.dataset.cmd);
     });
@@ -787,15 +801,15 @@ window.JingJiEditor = class JingJiEditor {
 
   _positionSuggest(anchorRect) {
     const wrapRect = this.wrap.getBoundingClientRect();
-    let top = 68;
+    let top = 34;
     let left = 0;
     if (anchorRect && (anchorRect.width || anchorRect.height || anchorRect.top)) {
-      top = Math.max(36, (anchorRect.bottom - wrapRect.top) + 6);
+      top = Math.max(24, (anchorRect.bottom - wrapRect.top) + 6);
       left = Math.max(0, Math.min(anchorRect.left - wrapRect.left, Math.max(0, wrapRect.width - 245)));
     } else {
       const edEl = this.mode === 'source' ? this.srcEl : this.richEl;
       const edRect = edEl.getBoundingClientRect();
-      top = Math.max(36, (edRect.top - wrapRect.top) + 30);
+      top = Math.max(24, (edRect.top - wrapRect.top) + 28);
       left = 0;
     }
     this.suggestEl.style.top = `${Math.round(top)}px`;
@@ -848,11 +862,6 @@ window.JingJiEditor = class JingJiEditor {
     if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && this.onSubmit) {
       e.preventDefault();
       this.onSubmit(this.getMarkdown());
-      return;
-    }
-    if ((e.ctrlKey || e.metaKey) && e.key === '/') {
-      e.preventDefault();
-      this.toggleSourceMode();
       return;
     }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') {

@@ -126,11 +126,7 @@
 
         <div id="quickComposerCard" class="composer-card">
           <div id="quickEditorMount"></div>
-          <div class="composer-foot">
-            <div class="composer-actions">
-              <button type="button" class="btn zen-submit-btn" id="btnSubmitMemo" title="Ctrl + Enter">落笔</button>
-            </div>
-          </div>
+          <button type="button" class="btn zen-submit-btn" id="btnSubmitMemo" title="Ctrl + Enter">落笔</button>
         </div>
 
         <div id="reviewBar" class="review-bar" hidden>
@@ -256,72 +252,70 @@
     </div>
   </div>
 
-  <!-- ══════════════ 弹窗 3：六主题艺术分享卡片工坊 ══════════════ -->
+  <!-- ══════════════ 弹窗 3：极简分享卡片预览（单栏直出，微调按需展开） ══════════════ -->
   <div id="shareCardModal" class="modal-backdrop" hidden>
-    <div class="modal-panel sc-modal-panel">
+    <div class="modal-panel sc-minimal-panel">
       <div class="modal-head">
-        <h3>分享卡片工坊（1080P 高清生成）</h3>
+        <h3>分享卡片</h3>
         <button type="button" class="modal-close" data-close="shareCardModal">✕</button>
       </div>
-      <div class="modal-body sc-modal-grid">
-        <div class="sc-controls">
-          <div class="pref-row">
-            <label>卡片意境</label>
-            <div class="sc-theme-grid" id="scThemeList">
-              <button type="button" class="sc-theme-btn is-active" data-theme="zen">箭术与禅心</button>
-              <button type="button" class="sc-theme-btn" data-theme="paper">暖白书笺</button>
-              <button type="button" class="sc-theme-btn" data-theme="ink">深夜墨黑</button>
-              <button type="button" class="sc-theme-btn" data-theme="oldmoney">成为巴菲特</button>
-              <button type="button" class="sc-theme-btn" data-theme="taleb">黑天鹅·反脆弱</button>
-              <button type="button" class="sc-theme-btn" data-theme="persona">女神异闻录</button>
-            </div>
-          </div>
-          <div style="display:flex;gap:.55em;margin-bottom:.85em">
-            <div style="flex:1">
-              <label class="sc-lbl">画幅比例</label>
-              <select id="scFormatSel" class="inp tiny">
-                <option value="auto">随文长笺（自适应）</option>
-                <option value="portrait">竖版海报 (3:4)</option>
-                <option value="square">方形卡片 (1:1)</option>
-              </select>
-            </div>
-            <div style="flex:1">
-              <label class="sc-lbl">正文字号</label>
-              <select id="scSizeSel" class="inp tiny">
-                <option value="32">秀雅（32px）</option>
-                <option value="36" selected>适中（36px）</option>
-                <option value="44">醒目（44px）</option>
-              </select>
-            </div>
-          </div>
-          <div class="pref-row">
-            <label>卡片正文</label>
-            <textarea id="scTextInp" class="inp" rows="4"></textarea>
-          </div>
-          <div class="pref-row">
-            <label>补充批注 / 感悟（选填）</label>
-            <input id="scThoughtInp" class="inp tiny" placeholder="附在正文下方的短评…"/>
-          </div>
-          <div style="display:flex;gap:.55em;margin-bottom:.85em">
-            <div style="flex:1">
-              <label class="sc-lbl">标题 / 出处（选填）</label>
-              <input id="scTitleInp" class="inp tiny" placeholder="书名或主题"/>
-            </div>
-            <div style="flex:1">
-              <label class="sc-lbl">个人署名（自动记住）</label>
-              <input id="scSigInp" class="inp tiny" placeholder="例如：无念手札"/>
-            </div>
-          </div>
-          <input id="scMetaInp" type="hidden"/>
-          <div style="display:flex;gap:.55em;flex-wrap:wrap">
-            <button type="button" class="btn" id="btnScCopy" style="flex:1">复制高清图片</button>
-            <a class="btn ghost" id="btnScDownload" style="text-decoration:none">保存 PNG</a>
-            <button type="button" class="btn ghost" id="btnScSysShare" hidden>系统分享</button>
-          </div>
-          <div id="scStatusMsg" class="cloud-msg"></div>
-        </div>
+      <div class="modal-body sc-minimal-body">
         <div class="sc-preview-pane">
           <img id="scPreviewImg" alt="分享卡片预览"/>
+        </div>
+
+        <div class="sc-theme-strip" id="scThemeList">
+          <button type="button" class="sc-theme-btn is-active" data-theme="zen">禅心</button>
+          <button type="button" class="sc-theme-btn" data-theme="paper">素笺</button>
+          <button type="button" class="sc-theme-btn" data-theme="ink">墨黑</button>
+          <button type="button" class="sc-theme-btn" data-theme="taleb">反脆弱</button>
+          <button type="button" class="sc-theme-btn" data-theme="oldmoney">巴菲特</button>
+          <button type="button" class="sc-theme-btn" data-theme="persona">红黑</button>
+        </div>
+
+        <div class="sc-edit-toggle-row">
+          <button type="button" class="sb-link-btn" id="btnScToggleEdit">微调文字与署名 ▾</button>
+        </div>
+
+        <div id="scEditCollapse" class="sc-edit-collapse" hidden>
+          <textarea id="scTextInp" class="inp" rows="3" placeholder="卡片正文…"></textarea>
+          <div style="display:flex;gap:.5em;margin-top:.5em">
+            <input id="scTitleInp" class="inp tiny" placeholder="出处 / 书名（选填）" style="flex:1.2"/>
+            <input id="scSigInp" class="inp tiny" placeholder="落款署名（自动记住）" style="flex:0.8"/>
+          </div>
+        </div>
+        <input id="scMetaInp" type="hidden"/>
+
+        <div class="sc-action-row">
+          <button type="button" class="btn" id="btnScCopy" style="flex:1">复制图片</button>
+          <a class="btn ghost" id="btnScDownload" style="text-decoration:none">保存 PNG</a>
+          <button type="button" class="btn ghost" id="btnScSysShare" hidden>分享</button>
+        </div>
+        <div id="scStatusMsg" class="cloud-msg" style="text-align:center"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══════════════ 弹窗 4：相关笔记（语义与标签共鸣寻踪） ══════════════ -->
+  <div id="relatedModal" class="modal-backdrop" hidden>
+    <div class="modal-panel" style="max-width:620px">
+      <div class="modal-head">
+        <h3>相关笔记</h3>
+        <button type="button" class="modal-close" data-close="relatedModal">✕</button>
+      </div>
+      <div id="relatedModalBody" class="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- ══════════════ 弹窗 5：删除二次确认 ══════════════ -->
+  <div id="confirmModal" class="modal-backdrop" hidden>
+    <div class="modal-panel" style="max-width:360px">
+      <div class="modal-body" style="padding:1.45em 1.4em 1.25em">
+        <div id="confirmTitle" style="font-weight:600;font-size:1.02em;margin-bottom:.45em">确认删除此条笔记？</div>
+        <div id="confirmDesc" class="muted" style="font-size:.9em;line-height:1.65;margin-bottom:1.25em">删除后将移入废纸篓（30天内仍可恢复）。</div>
+        <div style="display:flex;justify-content:flex-end;gap:.55em">
+          <button type="button" class="btn ghost tiny" id="btnConfirmCancel">取消</button>
+          <button type="button" class="btn tiny is-danger-solid" id="btnConfirmOk">确认删除</button>
         </div>
       </div>
     </div>

@@ -193,13 +193,9 @@ window.JingJiShareCard = (() => {
     const isSpecial = ['persona', 'oldmoney', 'zen', 'taleb'].includes(opts.theme);
     const pad = isSpecial ? 132 : 106;
     const width = W - pad * 2;
-    const fontSz = Number(opts.size || 36);
+    const baseSz = Number(opts.size || 36);
     const pal = PALETTES[opts.theme] || PALETTES.paper;
-    const bodyFont = ['persona', 'oldmoney'].includes(opts.theme) ? `bold ${fontSz}px ${SANS}` : `${fontSz}px ${SERIF}`;
-
-    ctx.font = bodyFont;
-    const bodyLines = wrapLines(ctx, opts.text, width);
-    const leading = fontSz * 1.86;
+    const isBoldSans = ['persona', 'oldmoney'].includes(opts.theme);
 
     ctx.font = `28px ${SANS}`;
     const noteLines = opts.thought ? wrapLines(ctx, opts.thought, width - 34) : [];
@@ -212,14 +208,35 @@ window.JingJiShareCard = (() => {
 
     const sigLines = opts.signature ? wrapLines(ctx, opts.signature, width - 200) : [];
 
-    const bodyH = bodyLines.length * leading;
     const noteH = noteLines.length ? noteLines.length * 48 + 70 : 0;
     const sourceH = (titleLines.length ? titleLines.length * 48 : 0) + (metaLines.length ? metaLines.length * 36 : 0) + (titleLines.length || metaLines.length ? 46 : 16);
     const bottomH = Math.max(136, sigLines.length * 32 + 92) + (opts.theme === 'taleb' ? 170 : 0);
     const topSpace = isSpecial ? 368 : 296;
     const minH = opts.format === 'portrait' ? 1440 : opts.format === 'square' ? 1080 : 0;
-    const height = Math.ceil(Math.max(minH, topSpace + bodyH + noteH + sourceH + bottomH));
-    if (height > 16000) throw new Error('文字过长，请精简段落或调小字号后再生成');
+
+    let fontSz = baseSz;
+    let bodyFont = isBoldSans ? `bold ${fontSz}px ${SANS}` : `${fontSz}px ${SERIF}`;
+    let leading = fontSz * 1.86;
+    let bodyLines = [];
+    let height = 0;
+
+    const candidateSizes = [...new Set([baseSz, 32, 28, 24].filter(s => s <= baseSz))];
+    for (const sz of candidateSizes) {
+      fontSz = sz;
+      bodyFont = isBoldSans ? `bold ${fontSz}px ${SANS}` : `${fontSz}px ${SERIF}`;
+      leading = fontSz * 1.84;
+      ctx.font = bodyFont;
+      bodyLines = wrapLines(ctx, opts.text, width);
+      height = Math.ceil(Math.max(minH, topSpace + bodyLines.length * leading + noteH + sourceH + bottomH));
+      if (height <= 13500) break;
+    }
+    if (height > 15500) {
+      const maxLines = Math.max(20, Math.floor((14500 - topSpace - noteH - sourceH - bottomH) / leading));
+      bodyLines = bodyLines.slice(0, maxLines);
+      bodyLines.push('……');
+      height = Math.ceil(Math.max(minH, topSpace + bodyLines.length * leading + noteH + sourceH + bottomH));
+    }
+    const bodyH = bodyLines.length * leading;
 
     canvas.width = W;
     canvas.height = height;
@@ -348,6 +365,11 @@ window.JingJiShareCard = (() => {
     if (!modal) return;
     modal.hidden = false;
 
+    const editBox = document.getElementById('scEditCollapse');
+    const toggleBtn = document.getElementById('btnScToggleEdit');
+    if (editBox) editBox.hidden = true;
+    if (toggleBtn) toggleBtn.textContent = '微调文字与署名 ▾';
+
     let cleanBody = cleanMdForCard(noteOrData.text || noteOrData.content || '');
     let autoTitle = noteOrData.title || '';
     const bookCiteMatch = cleanBody.match(/\n*——(《[^》\n]+》)\s*$/);
@@ -355,16 +377,22 @@ window.JingJiShareCard = (() => {
       if (!autoTitle) autoTitle = bookCiteMatch[1];
       cleanBody = cleanBody.slice(0, bookCiteMatch.index).trim();
     }
-    document.getElementById('scTextInp').value = cleanBody;
-    document.getElementById('scTitleInp').value = autoTitle;
-    document.getElementById('scThoughtInp').value = '';
+    const textEl = document.getElementById('scTextInp');
+    const titleEl = document.getElementById('scTitleInp');
+    const thoughtEl = document.getElementById('scThoughtInp');
+    const metaEl = document.getElementById('scMetaInp');
+    const sigEl = document.getElementById('scSigInp');
+
+    if (textEl) textEl.value = cleanBody;
+    if (titleEl) titleEl.value = autoTitle;
+    if (thoughtEl) thoughtEl.value = '';
     const dt = new Date(Number(noteOrData.ct || noteOrData.mt || Date.now()));
     const dateStr = `${dt.getFullYear()}.${String(dt.getMonth() + 1).padStart(2, '0')}.${String(dt.getDate()).padStart(2, '0')}`;
     const tagStr = (noteOrData.tags || []).slice(0, 3).map(t => '#' + t).join('  ');
-    document.getElementById('scMetaInp').value = [dateStr, tagStr].filter(Boolean).join('  ·  ');
+    if (metaEl) metaEl.value = [dateStr, tagStr].filter(Boolean).join('  ·  ');
 
     const savedSig = localStorage.getItem('jingji.share.sig') || '';
-    document.getElementById('scSigInp').value = savedSig;
+    if (sigEl) sigEl.value = savedSig;
 
     queueRender();
   }
@@ -372,8 +400,9 @@ window.JingJiShareCard = (() => {
   function queueRender() {
     clearTimeout(debounceTimer);
     renderSeq++;
-    document.getElementById('scStatusMsg').textContent = '正在渲染画布…';
-    debounceTimer = setTimeout(doRender, 90);
+    const statusEl = document.getElementById('scStatusMsg');
+    if (statusEl) statusEl.textContent = '正在生成…';
+    debounceTimer = setTimeout(doRender, 80);
   }
 
   async function doRender() {
@@ -381,24 +410,24 @@ window.JingJiShareCard = (() => {
     const statusEl = document.getElementById('scStatusMsg');
     const prevImg = document.getElementById('scPreviewImg');
     try {
-      const text = document.getElementById('scTextInp').value.trim();
+      const text = (document.getElementById('scTextInp')?.value || '').trim();
       if (!text) throw new Error('请输入卡片正文内容');
-      const sig = document.getElementById('scSigInp').value.trim();
+      const sig = (document.getElementById('scSigInp')?.value || '').trim();
       try { localStorage.setItem('jingji.share.sig', sig); } catch { }
 
       const activeThemeBtn = document.querySelector('#scThemeList .sc-theme-btn.is-active');
-      const theme = activeThemeBtn ? activeThemeBtn.dataset.theme : 'paper';
-      const format = document.getElementById('scFormatSel').value;
-      const size = Number(document.getElementById('scSizeSel').value || 36);
+      const theme = activeThemeBtn ? activeThemeBtn.dataset.theme : 'zen';
+      const format = document.getElementById('scFormatSel')?.value || 'auto';
+      const size = Number(document.getElementById('scSizeSel')?.value || 36);
 
       await document.fonts?.ready;
       if (seq !== renderSeq) return;
 
       const canvas = drawCardCanvas({
         theme, format, size, text,
-        title: document.getElementById('scTitleInp').value.trim(),
-        thought: document.getElementById('scThoughtInp').value.trim(),
-        meta: document.getElementById('scMetaInp').value.trim(),
+        title: (document.getElementById('scTitleInp')?.value || '').trim(),
+        thought: (document.getElementById('scThoughtInp')?.value || '').trim(),
+        meta: (document.getElementById('scMetaInp')?.value || '').trim(),
         signature: sig,
       });
 
@@ -411,12 +440,14 @@ window.JingJiShareCard = (() => {
       prevImg.src = curUrl;
       prevImg.hidden = false;
       const dl = document.getElementById('btnScDownload');
-      dl.href = curUrl;
-      dl.download = `无念卡片-${Date.now().toString().slice(-6)}.png`;
-      statusEl.textContent = `${canvas.width} × ${canvas.height} px · 高清原图就绪`;
+      if (dl) {
+        dl.href = curUrl;
+        dl.download = `无念卡片-${Date.now().toString().slice(-6)}.png`;
+      }
+      if (statusEl) statusEl.textContent = '';
     } catch (e) {
       prevImg.hidden = true;
-      statusEl.textContent = e.message || '生成失败';
+      if (statusEl) statusEl.textContent = e.message || '生成失败';
     }
   }
 
@@ -431,6 +462,15 @@ window.JingJiShareCard = (() => {
         queueRender();
       };
     });
+
+    const toggleBtn = document.getElementById('btnScToggleEdit');
+    const editBox = document.getElementById('scEditCollapse');
+    if (toggleBtn && editBox) {
+      toggleBtn.onclick = () => {
+        editBox.hidden = !editBox.hidden;
+        toggleBtn.textContent = editBox.hidden ? '微调文字与署名 ▾' : '收起文字微调 ▴';
+      };
+    }
 
     for (const id of ['scTextInp', 'scTitleInp', 'scThoughtInp', 'scMetaInp', 'scSigInp', 'scFormatSel', 'scSizeSel']) {
       document.getElementById(id)?.addEventListener('input', queueRender);
