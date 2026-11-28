@@ -72,16 +72,23 @@
         <div id="folderList" class="sb-list"></div>
       </div>
 
-      <!-- 多级 #标签 树（含快速筛选框，适配数百个 flomo 标签） -->
+      <!-- 多级 #标签 树（支持整组展开/收起 + 父子标签折叠，告别狭小内嵌滚动条） -->
       <div class="sb-section sb-tags-sec">
         <div class="sb-sec-head">
-          <span># 全部标签</span>
-          <span id="cntTagsTotal" class="muted" style="font-size:.82em"></span>
+          <button type="button" class="sb-sec-toggle" id="btnToggleTagSec" title="展开 / 收起标签区">
+            <span id="icoTagSecArrow">▾</span><span># 全部标签</span>
+          </button>
+          <div style="display:flex;align-items:center;gap:.45em">
+            <span id="cntTagsTotal" class="muted" style="font-size:.82em"></span>
+            <button type="button" class="sb-link-btn" id="btnExpandAllTags" hidden>展开</button>
+          </div>
         </div>
-        <div id="tagFilterWrap" style="padding:0 .35em .35em" hidden>
-          <input type="search" id="tagFilterInput" class="inp tiny" placeholder="筛选标签…" style="font-size:.82em;padding:.26em .55em"/>
+        <div id="tagSecBody">
+          <div id="tagFilterWrap" style="padding:0 .35em .4em" hidden>
+            <input type="search" id="tagFilterInput" class="inp tiny" placeholder="搜索标签…" style="font-size:.84em;padding:.28em .58em"/>
+          </div>
+          <div id="tagTree" class="sb-tag-list"></div>
         </div>
-        <div id="tagTree" class="sb-tag-list"></div>
       </div>
 
       <!-- 底部工具 -->

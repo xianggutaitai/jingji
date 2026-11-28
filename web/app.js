@@ -31,6 +31,10 @@ window.JingJiApp = (() => {
     nav: 'memos',          // 'memos' | 'docs' | 'all' | 'pinned' | 'review' | 'trash' | 'folder:<id>'
     filterTag: '',
     tagSearchQuery: '',
+    tagSecCollapsed: false,
+    showAllRootTags: false,
+    expandedTagRoots: new Set(),
+    expandedAllSubs: new Set(),
     searchQuery: '',
     docSearchQuery: '',
     docSort: 'mt',
@@ -404,6 +408,8 @@ window.JingJiApp = (() => {
   }
 
   function renderTagTree(activeNotes) {
+    const DEFAULT_ROOT_LIMIT = 10;
+    const DEFAULT_SUB_LIMIT = 12;
     const rootCounts = new Map();
     const subMap = new Map(); // root -> Map(fullTag -> count)
 
@@ -424,8 +430,20 @@ window.JingJiApp = (() => {
 
     const totalTagCount = rootCounts.size + [...subMap.values()].reduce((s, m) => s + m.size, 0);
     $('cntTagsTotal').textContent = totalTagCount ? `${totalTagCount}` : '';
-    $('tagFilterWrap').hidden = totalTagCount < 15;
+    $('icoTagSecArrow').textContent = state.tagSecCollapsed ? '▸' : '▾';
+    $('tagSecBody').hidden = !!state.tagSecCollapsed;
 
+    const topBtn = $('btnExpandAllTags');
+    if (state.tagSecCollapsed || rootCounts.size <= DEFAULT_ROOT_LIMIT || state.tagSearchQuery.trim()) {
+      topBtn.hidden = true;
+    } else {
+      topBtn.hidden = false;
+      topBtn.textContent = state.showAllRootTags ? '收起' : '展开全部';
+    }
+
+    if (state.tagSecCollapsed) return;
+
+    $('tagFilterWrap').hidden = totalTagCount < 15;
     const treeEl = $('tagTree');
     treeEl.innerHTML = '';
 
@@ -435,34 +453,82 @@ window.JingJiApp = (() => {
     }
 
     const q = state.tagSearchQuery.trim().toLowerCase();
-    // 按使用频次降序排列根标签，最常用的投资/读书/思考标签排最前
     const sortedRoots = [...rootCounts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'zh-CN'));
-    const frag = document.createDocumentFragment();
+    const filteredRoots = [];
 
     for (const [root, cnt] of sortedRoots) {
       const subs = subMap.get(root) ? [...subMap.get(root).entries()].sort((a, b) => b[1] - a[1]) : [];
       const matchingSubs = q ? subs.filter(([full]) => full.toLowerCase().includes(q)) : subs;
       const rootMatches = !q || root.toLowerCase().includes(q) || matchingSubs.length > 0;
-      if (!rootMatches) continue;
+      if (rootMatches) filteredRoots.push({ root, cnt, subs, matchingSubs });
+    }
+
+    const needFoldRoots = !q && !state.showAllRootTags && filteredRoots.length > DEFAULT_ROOT_LIMIT;
+    let visibleRoots = needFoldRoots ? filteredRoots.slice(0, DEFAULT_ROOT_LIMIT) : filteredRoots;
+
+    // 若当前选中的标签排在 Top 10 之外，折叠状态下也始终保留展示当前激活项
+    if (needFoldRoots && state.filterTag) {
+      const activeRootName = state.filterTag.split('/')[0];
+      if (!visibleRoots.some(x => x.root === activeRootName)) {
+        const foundActive = filteredRoots.find(x => x.root === activeRootName);
+        if (foundActive) visibleRoots = [...visibleRoots, foundActive];
+      }
+    }
+
+    const frag = document.createDocumentFragment();
+
+    for (const { root, cnt, matchingSubs } of visibleRoots) {
+      const hasSubs = matchingSubs.length > 0;
+      const isRootExpanded = !!q || state.expandedTagRoots.has(root) || state.filterTag.startsWith(root + '/');
+
+      const row = document.createElement('div');
+      row.className = 'sb-tag-row' + (state.filterTag === root ? ' is-active' : '');
+
+      const arrowBtn = document.createElement('button');
+      arrowBtn.type = 'button';
+      arrowBtn.className = 'sb-tag-arrow' + (hasSubs ? '' : ' is-placeholder');
+      arrowBtn.textContent = hasSubs ? (isRootExpanded ? '▾' : '▸') : '▸';
+      arrowBtn.title = isRootExpanded ? '收起子标签' : '展开子标签';
+      if (hasSubs) {
+        arrowBtn.onclick = e => {
+          e.stopPropagation();
+          if (isRootExpanded) {
+            state.expandedTagRoots.delete(root);
+            if (state.filterTag.startsWith(root + '/')) state.filterTag = root;
+          } else {
+            state.expandedTagRoots.add(root);
+          }
+          renderTagTree(activeNotes);
+        };
+      }
 
       const rootBtn = document.createElement('button');
       rootBtn.type = 'button';
-      rootBtn.className = 'sb-tag-item' + (state.filterTag === root ? ' is-active' : '');
+      rootBtn.className = 'sb-tag-item';
       rootBtn.innerHTML = `<span>#${esc(root)}</span><span class="sb-cnt">${cnt}</span>`;
       rootBtn.onclick = () => {
-        state.filterTag = state.filterTag === root ? '' : root;
-        if (state.filterTag && !isStreamMode()) state.nav = 'all';
+        if (state.filterTag === root) {
+          state.filterTag = '';
+        } else {
+          state.filterTag = root;
+          if (hasSubs) state.expandedTagRoots.add(root);
+          if (!isStreamMode()) state.nav = 'all';
+        }
         closeMobileBrowseIfOpen();
         renderAll();
       };
-      frag.appendChild(rootBtn);
 
-      // 当选中该父标签或搜索命中子标签时展开子标签
-      if (q || state.filterTag === root || state.filterTag.startsWith(root + '/')) {
-        for (const [full, scnt] of matchingSubs) {
+      row.append(arrowBtn, rootBtn);
+      frag.appendChild(row);
+
+      if (hasSubs && isRootExpanded) {
+        const showAllSubs = !!q || state.expandedAllSubs.has(root) || matchingSubs.length <= DEFAULT_SUB_LIMIT;
+        const visibleSubs = showAllSubs ? matchingSubs : matchingSubs.slice(0, DEFAULT_SUB_LIMIT);
+
+        for (const [full, scnt] of visibleSubs) {
           const subBtn = document.createElement('button');
           subBtn.type = 'button';
-          subBtn.className = 'sb-tag-item sb-tag-sub' + (state.filterTag === full ? ' is-active' : '');
+          subBtn.className = 'sb-tag-sub-item' + (state.filterTag === full ? ' is-active' : '');
           const subLabel = full.split('/').slice(1).join('/');
           subBtn.innerHTML = `<span>└ ${esc(subLabel)}</span><span class="sb-cnt">${scnt}</span>`;
           subBtn.onclick = () => {
@@ -473,8 +539,38 @@ window.JingJiApp = (() => {
           };
           frag.appendChild(subBtn);
         }
+
+        if (!q && matchingSubs.length > DEFAULT_SUB_LIMIT) {
+          const subMoreBtn = document.createElement('button');
+          subMoreBtn.type = 'button';
+          subMoreBtn.className = 'sb-tag-more-btn is-sub';
+          subMoreBtn.textContent = showAllSubs
+            ? '收起部分子标签 ▴'
+            : `展开其余 ${matchingSubs.length - DEFAULT_SUB_LIMIT} 个子标签 ▾`;
+          subMoreBtn.onclick = () => {
+            if (showAllSubs) state.expandedAllSubs.delete(root);
+            else state.expandedAllSubs.add(root);
+            renderTagTree(activeNotes);
+          };
+          frag.appendChild(subMoreBtn);
+        }
       }
     }
+
+    if (!q && filteredRoots.length > DEFAULT_ROOT_LIMIT) {
+      const moreBtn = document.createElement('button');
+      moreBtn.type = 'button';
+      moreBtn.className = 'sb-tag-more-btn';
+      moreBtn.textContent = state.showAllRootTags
+        ? '收起部分标签 ▴'
+        : `展开其余 ${filteredRoots.length - visibleRoots.length} 个标签 ▾`;
+      moreBtn.onclick = () => {
+        state.showAllRootTags = !state.showAllRootTags;
+        renderTagTree(activeNotes);
+      };
+      frag.appendChild(moreBtn);
+    }
+
     treeEl.appendChild(frag);
   }
 
@@ -1325,6 +1421,15 @@ window.JingJiApp = (() => {
     $('btnClearFilter').onclick = () => { state.filterTag = ''; renderAll(); };
     $('btnShuffleReview').onclick = () => { shuffleReviewNotes(); renderStreamList({ resetScroll: true }); };
 
+    $('btnToggleTagSec').onclick = () => {
+      state.tagSecCollapsed = !state.tagSecCollapsed;
+      renderTagTree(state.notes.filter(n => !n.trashed));
+    };
+    $('btnExpandAllTags').onclick = () => {
+      state.showAllRootTags = !state.showAllRootTags;
+      renderTagTree(state.notes.filter(n => !n.trashed));
+    };
+
     $('tagFilterInput').addEventListener('input', e => {
       state.tagSearchQuery = e.target.value;
       renderTagTree(state.notes.filter(n => !n.trashed));
@@ -1444,7 +1549,7 @@ window.JingJiApp = (() => {
       try {
         const res = await api('./api/sync-jingdu-notes', { method: 'POST', body: '{}' });
         await reloadDataSilently();
-        state.nav = 'folder:reading';
+        state.nav = 'folder:inbox';
         renderAll();
         window.JingJiToast?.show?.(`✓ 已从静读同步 ${res.syncedBooks} 本书、共 ${res.totalHighlights} 条划线批注！`, 3200);
       } catch (e) {

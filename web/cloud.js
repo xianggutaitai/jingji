@@ -22,9 +22,6 @@ window.JingJiCloud = (() => {
 
   const DEFAULT_FOLDERS = [
     { id: 'inbox', name: '收件箱', icon: '📥', order: 10, mt: 1000, deleted: false },
-    { id: 'reading', name: '读书与思考', icon: '📖', order: 20, mt: 1000, deleted: false },
-    { id: 'invest', name: '投资与研究', icon: '📈', order: 30, mt: 1000, deleted: false },
-    { id: 'life', name: '日常与灵感', icon: '🌿', order: 40, mt: 1000, deleted: false },
   ];
 
   const rawFetch = window.fetch.bind(window);
