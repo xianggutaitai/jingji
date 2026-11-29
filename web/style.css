@@ -141,7 +141,8 @@ input[type="search"]::-webkit-search-decoration {
 }
 .inp:focus { border-color: var(--accent); }
 .inp.tiny { padding: 0.34em 0.62em; font-size: 0.9em; border-radius: 9px; }
-.inp.has-clear { padding-right: 2.05em !important; }
+.search-box:has(.inp-clear-btn:not([hidden])) .inp.has-clear,
+.sb-tag-search:has(.inp-clear-btn:not([hidden])) .inp.has-clear { padding-right: 1.9em !important; }
 
 .inp-clear-btn {
   position: absolute; right: 0.42em; top: 50%; transform: translateY(-50%);
@@ -1419,10 +1420,12 @@ html.is-kb-open .back-top-fab { display: none !important; }
   html.is-kb-open .stream-workspace {
     padding-bottom: var(--kb-safe-pad, 360px) !important;
   }
-  .zen-topbar { margin-bottom: 0.85em; gap: 0.45em; }
-  .tb-right { flex: 1; justify-content: flex-end; min-width: 0; gap: 0.35em; }
+  .zen-topbar { margin-bottom: 0.85em; gap: 0.3em; }
+  .tb-left { gap: 0.22em; }
+  .tb-right { flex: 1; justify-content: flex-end; min-width: 0; gap: 0.28em; }
   .search-box { flex: 1; max-width: 260px; min-width: 0; }
-  .search-inp, .search-inp:focus { width: 100%; padding: 0.34em 0.72em; }
+  .search-inp, .search-inp:focus { width: 100%; padding: 0.3em 0.58em; }
+  .zen-subtle-action { padding: 0.24em 0.44em; font-size: 0.79em; gap: 0.22em; }
 
   .composer-card { padding: 0.78em 0.95em 0.7em; margin-bottom: 1.15em; }
   .memo-card { padding: 1.05em 1.1em 1.1em; }
