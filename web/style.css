@@ -1341,10 +1341,17 @@ html.is-kb-open .back-top-fab { display: none !important; }
   display: flex; align-items: center; justify-content: center;
   padding: 8px 56px 24px;
 }
+.lightbox:not(.is-actual) .lightbox-stage {
+  touch-action: pinch-zoom;
+  overscroll-behavior: contain;
+}
 .lightbox-stage img {
   max-width: 92vw; max-height: 86vh; width: auto; height: auto;
   border-radius: 6px; object-fit: contain; cursor: zoom-in;
   box-shadow: 0 12px 42px rgba(0,0,0,.45);
+  user-select: none; -webkit-user-select: none; -webkit-user-drag: none;
+  transition: transform 0.18s ease, opacity 0.18s ease;
+  will-change: transform;
 }
 .lightbox.is-actual .lightbox-stage { align-items: flex-start; }
 .lightbox.is-actual .lightbox-stage img {

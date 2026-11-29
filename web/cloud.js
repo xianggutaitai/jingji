@@ -1317,6 +1317,221 @@ window.JingJiCloud = (() => {
     })();
   }
 
+  /* ══════════════════════ 手机离线端纯本地 ZIP 备份打包引擎（零服务端依赖） ══════════════════════ */
+  const ZIP_CRC_TABLE = (() => {
+    const tbl = new Uint32Array(256);
+    for (let i = 0; i < 256; i++) {
+      let c = i;
+      for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+      tbl[i] = c >>> 0;
+    }
+    return tbl;
+  })();
+
+  function crc32Uint8(u8) {
+    let c = 0xFFFFFFFF;
+    for (let i = 0; i < u8.length; i++) c = ZIP_CRC_TABLE[(c ^ u8[i]) & 0xFF] ^ (c >>> 8);
+    return (c ^ 0xFFFFFFFF) >>> 0;
+  }
+
+  async function deflateRawIfSupported(u8) {
+    if (u8.length < 256 || typeof CompressionStream !== 'function') return { data: u8, method: 0 };
+    try {
+      const cs = new CompressionStream('deflate-raw');
+      const stream = new Blob([u8]).stream().pipeThrough(cs);
+      const ab = await new Response(stream).arrayBuffer();
+      const comp = new Uint8Array(ab);
+      if (comp.length > 0 && comp.length < u8.length) return { data: comp, method: 8 };
+    } catch { }
+    return { data: u8, method: 0 };
+  }
+
+  async function buildZipBlobFromEntries(entries) {
+    const enc = new TextEncoder();
+    const now = new Date();
+    const dosTime = ((now.getHours() & 0x1F) << 11) | ((now.getMinutes() & 0x3F) << 5) | ((now.getSeconds() >> 1) & 0x1F);
+    const dosDate = (((Math.max(1980, now.getFullYear()) - 1980) & 0x7F) << 9) | (((now.getMonth() + 1) & 0x0F) << 5) | (now.getDate() & 0x1F);
+
+    const localParts = [];
+    const centralParts = [];
+    let offset = 0;
+    let count = 0;
+
+    for (const item of entries) {
+      const nameBytes = enc.encode(item.name);
+      const rawBytes = item.bytes instanceof Uint8Array ? item.bytes : enc.encode(String(item.text || ''));
+      const crc = crc32Uint8(rawBytes);
+      const { data: compBytes, method } = item.compress ? await deflateRawIfSupported(rawBytes) : { data: rawBytes, method: 0 };
+
+      const lfh = new Uint8Array(30 + nameBytes.length);
+      const ldv = new DataView(lfh.buffer);
+      ldv.setUint32(0, 0x04034b50, true);
+      ldv.setUint16(4, 20, true);
+      ldv.setUint16(6, 0x0800, true);
+      ldv.setUint16(8, method, true);
+      ldv.setUint16(10, dosTime, true);
+      ldv.setUint16(12, dosDate, true);
+      ldv.setUint32(14, crc, true);
+      ldv.setUint32(18, compBytes.length, true);
+      ldv.setUint32(22, rawBytes.length, true);
+      ldv.setUint16(26, nameBytes.length, true);
+      ldv.setUint16(28, 0, true);
+      lfh.set(nameBytes, 30);
+
+      const cdfh = new Uint8Array(46 + nameBytes.length);
+      const cdv = new DataView(cdfh.buffer);
+      cdv.setUint32(0, 0x02014b50, true);
+      cdv.setUint16(4, 20, true);
+      cdv.setUint16(6, 20, true);
+      cdv.setUint16(8, 0x0800, true);
+      cdv.setUint16(10, method, true);
+      cdv.setUint16(12, dosTime, true);
+      cdv.setUint16(14, dosDate, true);
+      cdv.setUint32(16, crc, true);
+      cdv.setUint32(20, compBytes.length, true);
+      cdv.setUint32(24, rawBytes.length, true);
+      cdv.setUint16(28, nameBytes.length, true);
+      cdv.setUint16(30, 0, true);
+      cdv.setUint16(32, 0, true);
+      cdv.setUint16(34, 0, true);
+      cdv.setUint16(36, 0, true);
+      cdv.setUint32(38, 0, true);
+      cdv.setUint32(42, offset, true);
+      cdfh.set(nameBytes, 46);
+
+      localParts.push(lfh, compBytes);
+      centralParts.push(cdfh);
+      offset += lfh.length + compBytes.length;
+      count++;
+    }
+
+    const cdSize = centralParts.reduce((s, a) => s + a.length, 0);
+    const eocd = new Uint8Array(22);
+    const edv = new DataView(eocd.buffer);
+    edv.setUint32(0, 0x06054b50, true);
+    edv.setUint16(4, 0, true);
+    edv.setUint16(6, 0, true);
+    edv.setUint16(8, count, true);
+    edv.setUint16(10, count, true);
+    edv.setUint32(12, cdSize, true);
+    edv.setUint32(16, offset, true);
+    edv.setUint16(20, 0, true);
+
+    return new Blob([...localParts, ...centralParts, eocd], { type: 'application/zip' });
+  }
+
+  function fmtLocalDateTime(ms) {
+    const d = new Date(normMs(ms) || Date.now());
+    const p = v => String(v).padStart(2, '0');
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  }
+
+  function safeSlugFilename(s, limit = 48) {
+    const cleaned = String(s || '').replace(/[\\/:*?"<>|\r\n\t]+/g, '_').replace(/\s+/g, ' ').replace(/^[. ]+|[. ]+$/g, '');
+    return cleaned.slice(0, limit) || '未命名笔记';
+  }
+
+  async function buildStandaloneBackupPayload() {
+    await ensureStandaloneMetaLoaded();
+    const rawNotes = await idbGetAll('notes');
+    const hasReal = rawNotes.some(n => n && !n.isSeed);
+    const allNotes = hasReal ? rawNotes.filter(n => n && !n.isSeed) : rawNotes.filter(Boolean);
+    const activeNotes = allNotes.filter(n => !n.trashed);
+    const folders = await idbGetAll('folders');
+    const folderMap = new Map(folders.filter(Boolean).map(f => [f.id, f.name || f.id]));
+
+    const rewriteMedia = (md, prefix) => String(md || '').replace(
+      /(?:\.\/|\/)?api\/media\/([a-f0-9]{16,64}\.[a-z0-9]{2,5})/gi,
+      (_, aname) => `${prefix}/${aname.toLowerCase()}`
+    );
+
+    const zipEntries = [];
+    const referencedAssets = new Set();
+    const memos = [];
+
+    for (const n of activeNotes) {
+      for (const a of extractAssets(n.content || '')) referencedAssets.add(a);
+      if (n.kind === 'doc') {
+        const folderName = safeSlugFilename(folderMap.get(n.folder || 'inbox') || '收件箱', 32);
+        const safeTitle = safeSlugFilename(n.title || '未命名文稿', 48);
+        const shortId = String(n.id || 'doc').slice(-6);
+        const body = rewriteMedia(n.content || '', '../../assets');
+        const head = body.trimStart().startsWith('# ') ? '' : `# ${n.title || safeTitle}\n\n`;
+        zipEntries.push({
+          name: `文稿/${folderName}/${safeTitle}-${shortId}.md`,
+          text: head + body,
+          compress: true,
+        });
+      } else {
+        memos.push(n);
+      }
+    }
+
+    memos.sort((a, b) => normMs(b.ct || b.mt) - normMs(a.ct || a.mt));
+    const mlines = ['# 全部速记汇总', ''];
+    for (const m of memos) {
+      const dt = fmtLocalDateTime(m.ct || m.mt);
+      const body = rewriteMedia(m.content || '', './assets').trim();
+      mlines.push(`## ${dt}`, '', body, '', '---', '');
+    }
+    zipEntries.push({ name: '全部速记汇总.md', text: mlines.join('\n'), compress: true });
+
+    zipEntries.push({
+      name: 'notes-full-backup.json',
+      text: JSON.stringify({
+        exportedAt: Date.now(),
+        source: 'wunian-mobile-pwa',
+        activeCount: activeNotes.length,
+        totalCount: allNotes.length,
+        folders,
+        notes: allNotes,
+      }, null, 2),
+      compress: true,
+    });
+
+    // 优先打包手机端尚未上传云端的新拍照片/录音，其次打包已缓存的本地媒体（控制在 96MB 内存安全预算内）
+    const assetRecords = [];
+    for (const aname of referencedAssets) {
+      const rec = await idbGet('assets', aname).catch(() => null);
+      if (rec && rec.blob) assetRecords.push({ aname, rec });
+    }
+    assetRecords.sort((a, b) => Number(!!a.rec.uploaded) - Number(!!b.rec.uploaded));
+
+    let totalAssetBytes = 0;
+    const MAX_ASSET_BYTES = 96 * 1024 * 1024;
+    let packedAssets = 0;
+    for (const { aname, rec } of assetRecords) {
+      const sz = rec.blob.size || 0;
+      if (sz <= 0 || (totalAssetBytes + sz > MAX_ASSET_BYTES && rec.uploaded)) continue;
+      const ab = await rec.blob.arrayBuffer();
+      zipEntries.push({ name: `assets/${aname}`, bytes: new Uint8Array(ab), compress: false });
+      totalAssetBytes += sz;
+      packedAssets++;
+    }
+
+    const blob = await buildZipBlobFromEntries(zipEntries);
+    const d = new Date();
+    const p = v => String(v).padStart(2, '0');
+    const filename = `wunian-notes-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}.zip`;
+    return { blob, filename, activeCount: activeNotes.length, packedAssets };
+  }
+
+  async function exportLocalBackup({ triggerDownload = true } = {}) {
+    const res = await buildStandaloneBackupPayload();
+    if (triggerDownload) {
+      const url = URL.createObjectURL(res.blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = res.filename;
+      a.style.display = 'none';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 45000);
+    }
+    return res;
+  }
+
   /* ══════════════════════ 云同步配置与扫码绑定弹窗 ══════════════════════ */
   async function openModal() {
     const modal = document.getElementById('cloudModal');
@@ -1339,12 +1554,23 @@ window.JingJiCloud = (() => {
               请打开电脑上的 <b>无念 → ☁ 已同步</b>，用手机相机扫二维码（或粘贴 <code>JJP1.</code> 配对码）即可双向联动：
             </p>
             <textarea id="inpPairCode" class="inp" rows="3" placeholder="在此粘贴 JJP1. 开头的配对码…"></textarea>
-            <div style="display:flex;gap:.6em;margin-top:.9em">
+            <div style="display:flex;gap:.6em;margin-top:.9em;flex-wrap:wrap">
               <button type="button" class="btn" id="btnBindPair" style="flex:1">立即绑定并同步</button>
+              <button type="button" class="btn ghost" id="btnMobileExportLocal">导出本机备份</button>
             </div>
             <div id="pairMsg" class="cloud-msg"></div>
           </div>
         `;
+        body.querySelector('#btnMobileExportLocal').onclick = async e => {
+          const b = e.currentTarget;
+          b.disabled = true; b.textContent = '打包中…';
+          try {
+            const r = await exportLocalBackup();
+            body.querySelector('#pairMsg').textContent = `✓ 已导出本机备份（含 ${r.activeCount} 则笔记）`;
+          } finally {
+            b.disabled = false; b.textContent = '导出本机备份';
+          }
+        };
         body.querySelector('#btnBindPair').onclick = async () => {
           const msgEl = body.querySelector('#pairMsg');
           try {
@@ -1374,10 +1600,22 @@ window.JingJiCloud = (() => {
           ${st.lastError ? `<div class="cloud-err">⚠ ${escHtml(st.lastError)}</div>` : ''}
           <div style="display:flex;gap:.6em;margin-top:1.1em;flex-wrap:wrap">
             <button type="button" class="btn" id="btnMobileSyncNow" style="flex:1">${st.syncing ? '同步中…' : '↻ 立即双向同步'}</button>
+            <button type="button" class="btn ghost" id="btnMobileExportLocal">导出本机备份</button>
             <button type="button" class="btn ghost" id="btnMobileUnbind">断开绑定</button>
           </div>
+          <div id="mobileCloudMsg" class="cloud-msg"></div>
         </div>
       `;
+      body.querySelector('#btnMobileExportLocal').onclick = async e => {
+        const b = e.currentTarget;
+        b.disabled = true; b.textContent = '打包中…';
+        try {
+          const r = await exportLocalBackup();
+          body.querySelector('#mobileCloudMsg').textContent = `✓ 已导出本机备份（含 ${r.activeCount} 则笔记）`;
+        } finally {
+          b.disabled = false; b.textContent = '导出本机备份';
+        }
+      };
       body.querySelector('#btnMobileSyncNow').onclick = async () => {
         body.querySelector('#btnMobileSyncNow').textContent = '正在同步…';
         await syncStandaloneWithDrive({ silent: true });
@@ -1619,6 +1857,7 @@ window.JingJiCloud = (() => {
   return {
     isStandalone: IS_CLOUD_STANDALONE,
     openModal,
+    exportLocalBackup,
     syncNow: () => IS_CLOUD_STANDALONE ? syncStandaloneWithDrive({ silent: false }) : window.fetch('./api/cloud/sync', { method: 'POST', body: '{}' }).then(r => r.json()),
     hydrateVisibleImages,
     fmtTime,

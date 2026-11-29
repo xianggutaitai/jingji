@@ -74,7 +74,9 @@ window.JingJiApp = (() => {
   let confirmCallback = null;
   let jumpReturnNoteId = '';
   let jumpBackTimer = null;
-  let relIndexCache = { count: -1, headId: '', maxMt: -1, df: new Map(), noteTokens: new Map() };
+  const relIndexCache = { df: new Map(), entries: new Map() };
+  let relWarmHandle = 0;
+  let relWarmUsingIdle = false;
 
   const $ = id => document.getElementById(id);
   const esc = s => window.JingJiMarkdown.escHtml(s);
@@ -315,26 +317,114 @@ window.JingJiApp = (() => {
     return freq;
   }
 
-  function ensureRelatedIndex() {
-    const active = state.notes.filter(n => !n.trashed);
-    const headId = active[0]?.id || '';
-    let maxMt = 0;
-    for (const n of active) {
-      const m = Number(n.mt || 0);
-      if (m > maxMt) maxMt = m;
-    }
-    if (relIndexCache.count === active.length && relIndexCache.headId === headId && relIndexCache.maxMt === maxMt) {
-      return active;
-    }
+  function getNoteRelSig(n) {
+    return `${Number(n.mt || n.ct || 0)}|${(n.content || '').length}|${n.hash || ''}`;
+  }
 
-    const df = new Map();
-    const noteTokens = new Map();
-    for (const n of active) {
-      const tf = extractSemanticTokens(n);
-      noteTokens.set(n.id, tf);
-      for (const tok of tf.keys()) df.set(tok, (df.get(tok) || 0) + 1);
+  function removeNoteFromRelIndex(nid) {
+    const prev = relIndexCache.entries.get(nid);
+    if (!prev) return false;
+    for (const tok of prev.tf.keys()) {
+      const nextCnt = (relIndexCache.df.get(tok) || 1) - 1;
+      if (nextCnt <= 0) relIndexCache.df.delete(tok);
+      else relIndexCache.df.set(tok, nextCnt);
     }
-    relIndexCache = { count: active.length, headId, maxMt, df, noteTokens };
+    relIndexCache.entries.delete(nid);
+    return true;
+  }
+
+  function upsertNoteInRelIndex(n) {
+    if (!n || !n.id) return false;
+    if (n.trashed) return removeNoteFromRelIndex(n.id);
+    const sig = getNoteRelSig(n);
+    const prev = relIndexCache.entries.get(n.id);
+    if (prev && prev.sig === sig) return false;
+    if (prev) {
+      for (const tok of prev.tf.keys()) {
+        const nextCnt = (relIndexCache.df.get(tok) || 1) - 1;
+        if (nextCnt <= 0) relIndexCache.df.delete(tok);
+        else relIndexCache.df.set(tok, nextCnt);
+      }
+    }
+    const tf = extractSemanticTokens(n);
+    for (const tok of tf.keys()) {
+      relIndexCache.df.set(tok, (relIndexCache.df.get(tok) || 0) + 1);
+    }
+    relIndexCache.entries.set(n.id, { sig, tf });
+    return true;
+  }
+
+  function cancelRelatedWarmup() {
+    if (!relWarmHandle) return;
+    if (relWarmUsingIdle && typeof window.cancelIdleCallback === 'function') {
+      window.cancelIdleCallback(relWarmHandle);
+    } else {
+      clearTimeout(relWarmHandle);
+    }
+    relWarmHandle = 0;
+  }
+
+  function scheduleRelatedIndexWarmup() {
+    cancelRelatedWarmup();
+    const snapshot = state.notes.slice();
+    if (!snapshot.length) return;
+    let cursor = 0;
+    const seenActive = new Set();
+
+    const scheduleNext = fn => {
+      if (typeof window.requestIdleCallback === 'function') {
+        relWarmUsingIdle = true;
+        relWarmHandle = window.requestIdleCallback(fn, { timeout: 1200 });
+      } else {
+        relWarmUsingIdle = false;
+        relWarmHandle = setTimeout(() => fn({ timeRemaining: () => 8 }), 36);
+      }
+    };
+
+    const runSlice = deadline => {
+      relWarmHandle = 0;
+      const startTs = performance.now();
+      while (cursor < snapshot.length) {
+        const n = snapshot[cursor++];
+        if (n && n.id) {
+          if (!n.trashed) seenActive.add(n.id);
+          upsertNoteInRelIndex(n);
+        }
+        const elapsed = performance.now() - startTs;
+        const idleLeft = typeof deadline?.timeRemaining === 'function' ? deadline.timeRemaining() : 8;
+        if (elapsed >= 8 || (idleLeft > 0 && idleLeft < 2 && elapsed >= 3)) break;
+      }
+      if (cursor < snapshot.length) {
+        scheduleNext(runSlice);
+      } else {
+        for (const cachedId of [...relIndexCache.entries.keys()]) {
+          if (!seenActive.has(cachedId)) removeNoteFromRelIndex(cachedId);
+        }
+      }
+    };
+
+    scheduleNext(runSlice);
+  }
+
+  function ensureRelatedIndex() {
+    cancelRelatedWarmup();
+    const active = [];
+    const activeIds = new Set();
+    for (const n of state.notes) {
+      if (!n || !n.id) continue;
+      if (n.trashed) {
+        removeNoteFromRelIndex(n.id);
+        continue;
+      }
+      active.push(n);
+      activeIds.add(n.id);
+      upsertNoteInRelIndex(n);
+    }
+    if (relIndexCache.entries.size !== activeIds.size) {
+      for (const cachedId of [...relIndexCache.entries.keys()]) {
+        if (!activeIds.has(cachedId)) removeNoteFromRelIndex(cachedId);
+      }
+    }
     return active;
   }
 
@@ -349,8 +439,8 @@ window.JingJiApp = (() => {
   function findRelatedNotes(targetNote, limit = 10) {
     const active = ensureRelatedIndex();
     const N = Math.max(1, active.length);
-    const { df, noteTokens } = relIndexCache;
-    const qTf = noteTokens.get(targetNote.id) || extractSemanticTokens(targetNote);
+    const { df, entries } = relIndexCache;
+    const qTf = entries.get(targetNote.id)?.tf || extractSemanticTokens(targetNote);
     const qTags = new Set((targetNote.tags || []).filter(t => !CONTAINER_TAGS.has(t)));
     const qBook = getNoteBookName(targetNote);
 
@@ -378,7 +468,7 @@ window.JingJiApp = (() => {
         score += 80;
         linkedRef = true;
       }
-      const cTf = noteTokens.get(cand.id);
+      const cTf = entries.get(cand.id)?.tf;
 
       if (cTf && topQueryTerms.length) {
         // 对超长杂烩笔记施加更强长度惩罚，优先命中聚焦度高的精华思考
@@ -993,10 +1083,11 @@ window.JingJiApp = (() => {
     lastKnownSyncAt = Number(state.cloud.lastSyncAt || 0);
 
     $('btnSyncJingduNotes').hidden = !state.canSyncJingdu;
-    if (state.isStandalonePwa) $('btnExportZip').hidden = true;
+    $('btnExportZip').hidden = false;
 
     updateCloudBadge(state.cloud);
     renderAll();
+    scheduleRelatedIndexWarmup();
 
     if (location.hash === '#quick') {
       setTimeout(() => quickEditor?.focus(), 100);
@@ -1016,6 +1107,7 @@ window.JingJiApp = (() => {
       renderSidebar();
       renderStreamHeader();
       if (!state.editingMemoId) renderStreamList({ resetScroll: false });
+      scheduleRelatedIndexWarmup();
       setTimeout(() => window.JingJiCloud?.hydrateVisibleImages?.(), 80);
     } catch { }
   }
@@ -1909,6 +2001,7 @@ window.JingJiApp = (() => {
         });
         if (!ok) return;
         await api(`./api/note/${encodeURIComponent(n.id)}/purge`, { method: 'POST', body: '{}' });
+        removeNoteFromRelIndex(n.id);
         state.notes = state.notes.filter(x => x.id !== n.id);
         card.remove();
         renderSidebar();
@@ -1933,6 +2026,7 @@ window.JingJiApp = (() => {
     const idx = state.notes.findIndex(x => x.id === note.id);
     if (idx >= 0) state.notes[idx] = note;
     else state.notes.unshift(note);
+    upsertNoteInRelIndex(note);
   }
 
   let isSubmittingMemo = false;
@@ -1997,6 +2091,7 @@ window.JingJiApp = (() => {
         body: JSON.stringify(payload),
       });
       state.notes.unshift(d.note);
+      upsertNoteInRelIndex(d.note);
       sortNotesInMemory();
       quickEditor.clear();
       $('btnSubmitMemo').classList.add('is-empty');
@@ -2009,10 +2104,22 @@ window.JingJiApp = (() => {
   }
 
   /* ══════════════════════ 原图灯箱画廊 ══════════════════════ */
+  function resetLightboxDragVisuals() {
+    const lb = $('imgLightbox');
+    const imgEl = $('imgLightboxTarget');
+    if (lb) lb.style.backgroundColor = '';
+    if (imgEl) {
+      imgEl.style.transition = '';
+      imgEl.style.transform = '';
+      imgEl.style.opacity = '';
+    }
+  }
+
   function renderLightboxView() {
     const lb = $('imgLightbox');
     const imgEl = $('imgLightboxTarget');
     const list = lightboxState.images;
+    resetLightboxDragVisuals();
     if (!list.length) { lb.hidden = true; return; }
     const idx = ((lightboxState.index % list.length) + list.length) % list.length;
     lightboxState.index = idx;
@@ -2260,6 +2367,26 @@ window.JingJiApp = (() => {
     $('btnOpenCloud').onclick = () => { closeMobileBrowseIfOpen(); window.JingJiCloud.openModal(); };
     $('btnBannerPair').onclick = () => window.JingJiCloud.openModal();
     $('btnOpenTheme').onclick = () => { closeMobileBrowseIfOpen(); $('themeModal').hidden = false; };
+    if ($('btnExportZip')) {
+      $('btnExportZip').addEventListener('click', async e => {
+        if (!state.isStandalonePwa && !window.JingJiCloud?.isStandalone) return;
+        e.preventDefault();
+        closeMobileBrowseIfOpen();
+        const btn = $('btnExportZip');
+        const origTxt = btn.textContent;
+        btn.style.pointerEvents = 'none';
+        btn.textContent = '打包中…';
+        try {
+          const res = await window.JingJiCloud.exportLocalBackup();
+          window.JingJiToast?.show?.(`✓ 已导出本机备份（含 ${res.activeCount} 则笔记）`, 2800);
+        } catch (err) {
+          alert('导出本机备份失败：' + (err.message || err));
+        } finally {
+          btn.style.pointerEvents = '';
+          btn.textContent = origTxt;
+        }
+      });
+    }
     if ($('btnMobileThemeTop')) $('btnMobileThemeTop').onclick = () => { $('themeModal').hidden = false; };
     if ($('btnTopFontPanel')) $('btnTopFontPanel').onclick = () => { $('themeModal').hidden = false; };
 
@@ -2289,7 +2416,7 @@ window.JingJiApp = (() => {
       bd.addEventListener('click', e => { if (e.target === bd) bd.hidden = true; });
     });
 
-    $('btnCloseLightbox').onclick = () => { $('imgLightbox').hidden = true; };
+    $('btnCloseLightbox').onclick = () => { resetLightboxDragVisuals(); $('imgLightbox').hidden = true; };
     $('btnLightboxPrev').onclick = e => {
       e.stopPropagation();
       lightboxState.index--;
@@ -2332,15 +2459,108 @@ window.JingJiApp = (() => {
       lightboxState.actualSize = !lightboxState.actualSize;
       syncLightboxZoomUI();
     };
+    let suppressLightboxImgClick = false;
     $('imgLightboxTarget').onclick = e => {
       e.stopPropagation();
+      if (suppressLightboxImgClick) { suppressLightboxImgClick = false; return; }
       lightboxState._manualZoom = true;
       lightboxState.actualSize = !lightboxState.actualSize;
       syncLightboxZoomUI();
     };
     $('lightboxStage').addEventListener('click', e => {
-      if (e.target === $('lightboxStage')) $('imgLightbox').hidden = true;
+      if (e.target === $('lightboxStage')) {
+        resetLightboxDragVisuals();
+        $('imgLightbox').hidden = true;
+      }
     });
+
+    // 手机端原图灯箱原生手势：左右滑动切换多图，未放大时向下拖拽即可关闭
+    let lbTouch = { active: false, sx: 0, sy: 0, dx: 0, dy: 0, t0: 0, axis: '' };
+    const lbStageEl = $('lightboxStage');
+    lbStageEl.addEventListener('touchstart', e => {
+      if ($('imgLightbox').hidden || e.touches.length !== 1 || lightboxState.actualSize) {
+        lbTouch.active = false;
+        return;
+      }
+      if ((window.visualViewport?.scale || 1) > 1.05) { lbTouch.active = false; return; }
+      if (e.target.closest('button, a, .lightbox-topbar')) { lbTouch.active = false; return; }
+      const t = e.touches[0];
+      lbTouch = { active: true, sx: t.clientX, sy: t.clientY, dx: 0, dy: 0, t0: Date.now(), axis: '' };
+    }, { passive: true });
+
+    lbStageEl.addEventListener('touchmove', e => {
+      if (!lbTouch.active) return;
+      if (e.touches.length !== 1 || lightboxState.actualSize || (window.visualViewport?.scale || 1) > 1.05) {
+        lbTouch.active = false;
+        resetLightboxDragVisuals();
+        return;
+      }
+      const t = e.touches[0];
+      lbTouch.dx = t.clientX - lbTouch.sx;
+      lbTouch.dy = t.clientY - lbTouch.sy;
+      const adx = Math.abs(lbTouch.dx);
+      const ady = Math.abs(lbTouch.dy);
+
+      if (!lbTouch.axis) {
+        if (adx < 10 && ady < 10) return;
+        if (adx > ady * 1.12) lbTouch.axis = 'x';
+        else if (lbTouch.dy > 10 && ady > adx * 1.12) lbTouch.axis = 'y';
+        else { lbTouch.active = false; resetLightboxDragVisuals(); return; }
+      }
+
+      if (e.cancelable) e.preventDefault();
+      const imgEl = $('imgLightboxTarget');
+      const lb = $('imgLightbox');
+      if (imgEl) imgEl.style.transition = 'none';
+
+      if (lbTouch.axis === 'x') {
+        const damp = lightboxState.images.length > 1 ? 0.58 : 0.16;
+        if (imgEl) imgEl.style.transform = `translate3d(${Math.round(lbTouch.dx * damp)}px, 0, 0)`;
+      } else if (lbTouch.axis === 'y') {
+        const pullY = Math.max(0, lbTouch.dy);
+        const prog = Math.min(1, pullY / 260);
+        const sc = (1 - prog * 0.15).toFixed(3);
+        if (imgEl) {
+          imgEl.style.transform = `translate3d(0, ${Math.round(pullY * 0.8)}px, 0) scale(${sc})`;
+          imgEl.style.opacity = String((1 - prog * 0.18).toFixed(2));
+        }
+        if (lb) lb.style.backgroundColor = `rgba(10, 14, 16, ${(0.92 - prog * 0.45).toFixed(2)})`;
+      }
+    }, { passive: false });
+
+    const finishLightboxTouch = () => {
+      if (!lbTouch.active) return;
+      const { axis, dx, dy, t0 } = lbTouch;
+      lbTouch.active = false;
+      if (axis) {
+        suppressLightboxImgClick = true;
+        setTimeout(() => { suppressLightboxImgClick = false; }, 320);
+      }
+      const elapsed = Math.max(1, Date.now() - t0);
+      resetLightboxDragVisuals();
+
+      if (axis === 'x' && lightboxState.images.length > 1) {
+        const vx = Math.abs(dx) / elapsed;
+        if (dx <= -50 || (dx < -26 && vx > 0.42)) {
+          lightboxState.index++;
+          lightboxState._manualZoom = false;
+          lightboxState.actualSize = false;
+          renderLightboxView();
+        } else if (dx >= 50 || (dx > 26 && vx > 0.42)) {
+          lightboxState.index--;
+          lightboxState._manualZoom = false;
+          lightboxState.actualSize = false;
+          renderLightboxView();
+        }
+      } else if (axis === 'y') {
+        const vy = dy / elapsed;
+        if (dy >= 76 || (dy > 40 && vy > 0.48)) {
+          $('imgLightbox').hidden = true;
+        }
+      }
+    };
+    lbStageEl.addEventListener('touchend', finishLightboxTouch, { passive: true });
+    lbStageEl.addEventListener('touchcancel', finishLightboxTouch, { passive: true });
 
     window.addEventListener('keydown', e => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
@@ -2424,6 +2644,7 @@ window.JingJiApp = (() => {
     setMobileDrawer,
     isReviewMode: () => state.nav === 'review' && !state.filterTag,
     reshuffleReview,
+    getRelIndexStats: () => ({ indexedCount: relIndexCache.entries.size, vocabSize: relIndexCache.df.size }),
     canOcr: () => state.isLocal,
   };
 })();
