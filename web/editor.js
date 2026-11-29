@@ -9,11 +9,12 @@
 
 window.JingJiMarkdown = (() => {
   function escHtml(s) {
-    return String(s || '')
+    return String(s ?? '')
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
   }
 
   function safeUrl(rawUrl) {
@@ -773,11 +774,19 @@ window.JingJiEditor = class JingJiEditor {
             const htmlLink = `<a class="jj-note-link" href="#note/${window.JingJiMarkdown.escHtml(nid)}" data-note-id="${window.JingJiMarkdown.escHtml(nid)}">${window.JingJiMarkdown.escHtml(label)}</a>&nbsp;`;
             document.execCommand('insertHTML', false, htmlLink);
           } else if (!text.includes('\n') && /\[[^\]]+\]\((?:https?:\/\/[^)\s]*)?#note\/[A-Za-z0-9_-]{3,80}\)/i.test(text)) {
-            const htmlInline = text.replace(
-              /\[([^\]]+)\]\((?:https?:\/\/[^)\s]*)?#note\/([A-Za-z0-9_-]{3,80})\)/gi,
-              (_, lbl, nid) => `<a class="jj-note-link" href="#note/${window.JingJiMarkdown.escHtml(nid)}" data-note-id="${window.JingJiMarkdown.escHtml(nid)}">${window.JingJiMarkdown.escHtml(lbl)}</a>`
-            ) + '&nbsp;';
-            document.execCommand('insertHTML', false, htmlInline);
+            const linkRe = /\[([^\]]+)\]\((?:https?:\/\/[^)\s]*)?#note\/([A-Za-z0-9_-]{3,80})\)/gi;
+            let safeParts = '';
+            let lastIdx = 0;
+            let m;
+            while ((m = linkRe.exec(text)) !== null) {
+              safeParts += window.JingJiMarkdown.escHtml(text.slice(lastIdx, m.index));
+              const lbl = window.JingJiMarkdown.escHtml(m[1]);
+              const nid = window.JingJiMarkdown.escHtml(m[2]);
+              safeParts += `<a class="jj-note-link" href="#note/${nid}" data-note-id="${nid}">${lbl}</a>`;
+              lastIdx = m.index + m[0].length;
+            }
+            safeParts += window.JingJiMarkdown.escHtml(text.slice(lastIdx)) + '&nbsp;';
+            document.execCommand('insertHTML', false, safeParts);
           } else if (/\n|^(?:#{1,4}\s|[-*+]\s|\d+\.\s|>\s|```|\|)/m.test(text)) {
             const htmlFrag = window.JingJiMarkdown.mdToHtml(text, { forEditor: true });
             document.execCommand('insertHTML', false, htmlFrag);

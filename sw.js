@@ -7,7 +7,8 @@
  */
 'use strict';
 
-const SHELL_CACHE = 'wunian-shell-85d0a9fa5b';
+const SHELL_VER = '44e1937334';
+const SHELL_CACHE = 'wunian-shell-' + SHELL_VER;
 const DB_NAME = 'jingji-cloud-v1';
 const DB_VERSION = 1;
 
@@ -141,18 +142,41 @@ self.addEventListener('fetch', event => {
 
   event.respondWith((async () => {
     const cache = await caches.open(SHELL_CACHE);
+    const isOffline = (typeof self.navigator !== 'undefined' && self.navigator.onLine === false);
 
-    // 1. 页面导航与 JS/CSS/Manifest：限时网络优先，确保版本更新一次到位；离线/弱网无缝回退缓存
-    const isCodeOrDoc = req.mode === 'navigate' || /\.(?:html|js|css|json)$/i.test(url.pathname) || url.pathname.endsWith('/');
-    if (isCodeOrDoc) {
-      try {
-        const fresh = await fetchWithTimeout(new Request(req.url, { cache: 'no-cache' }), 3200);
-        if (fresh && fresh.ok) {
-          const cleanUrl = url.origin + url.pathname;
-          cache.put(req.mode === 'navigate' ? './index.html' : cleanUrl, fresh.clone()).catch(() => {});
-          return fresh;
-        }
-      } catch { }
+    // 1. 带精确版本指纹 ?v=<SHELL_VER> 的静态脚本与样式：指纹吻合直接 0ms 读缓存（消除地铁弱网超时等待）；指纹更新时走网络拉新版本
+    const reqVer = url.searchParams.get('v') || '';
+    if (reqVer && /\.(?:js|css)$/i.test(url.pathname)) {
+      if (reqVer === SHELL_VER) {
+        const hit = (await cache.match(req, { ignoreSearch: true })) || (await cache.match(req));
+        if (hit) return hit;
+      }
+      if (!isOffline) {
+        try {
+          const fresh = await fetchWithTimeout(new Request(req.url, { cache: 'no-cache' }), 3000);
+          if (fresh && fresh.ok) {
+            cache.put(url.origin + url.pathname, fresh.clone()).catch(() => {});
+            return fresh;
+          }
+        } catch { }
+      }
+      const fallback = (await cache.match(req, { ignoreSearch: true })) || (await cache.match(req));
+      return fallback || new Response('离线状态下未找到脚本资源', { status: 503 });
+    }
+
+    // 2. 页面导航与无指纹 HTML/Manifest：飞行模式 0ms 秒开缓存；在线 1.8 秒限时网络优先确保第一时间发现新版本
+    const isDocOrMeta = req.mode === 'navigate' || /\.(?:html|json)$/i.test(url.pathname) || url.pathname.endsWith('/');
+    if (isDocOrMeta) {
+      if (!isOffline) {
+        try {
+          const fresh = await fetchWithTimeout(new Request(req.url, { cache: 'no-cache' }), 1800);
+          if (fresh && fresh.ok) {
+            const cleanUrl = url.origin + url.pathname;
+            cache.put(req.mode === 'navigate' ? './index.html' : cleanUrl, fresh.clone()).catch(() => {});
+            return fresh;
+          }
+        } catch { }
+      }
       if (req.mode === 'navigate') {
         return (await cache.match('./index.html', { ignoreSearch: true }))
           || (await cache.match('./', { ignoreSearch: true }))
@@ -160,7 +184,7 @@ self.addEventListener('fetch', event => {
       }
       const fallback = (await cache.match(req)) || (await cache.match(req, { ignoreSearch: true }));
       if (fallback) return fallback;
-      return new Response('离线状态下未找到脚本资源', { status: 503 });
+      return new Response('离线状态下未找到页面资源', { status: 503 });
     }
 
     // 2. 图标等静态媒体：缓存优先（兼容 ?v= 查询参数）

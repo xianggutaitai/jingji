@@ -99,6 +99,7 @@ window.JingJiApp = (() => {
   }
 
   function askConfirm({ title = '确认删除此条笔记？', desc = '删除后将移入废纸篓（30天内仍可恢复）。', okText = '确认删除' } = {}) {
+    if (confirmCallback) confirmCallback(false);
     return new Promise(resolve => {
       $('confirmTitle').textContent = title;
       $('confirmDesc').textContent = desc;
@@ -1136,8 +1137,18 @@ window.JingJiApp = (() => {
       if (!(n.tags || []).some(t => t === state.filterTag || t.startsWith(state.filterTag + '/'))) return false;
     }
     if (qLower) {
-      const hay = `${n.title || ''}\n${n.content || ''}\n${(n.tags || []).join(' ')}`.toLowerCase();
-      if (!hay.includes(qLower)) return false;
+      const mtKey = n.mt || n.ct || 0;
+      if (n._hayMt !== mtKey || typeof n._hay !== 'string') {
+        n._hay = `${n.title || ''}\n${n.content || ''}\n${(n.tags || []).join(' ')}`.toLowerCase();
+        n._hayMt = mtKey;
+      }
+      if (qLower.includes(' ')) {
+        for (const term of qLower.split(/\s+/)) {
+          if (term && !n._hay.includes(term)) return false;
+        }
+      } else if (!n._hay.includes(qLower)) {
+        return false;
+      }
     }
     return true;
   }

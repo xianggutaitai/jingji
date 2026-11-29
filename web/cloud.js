@@ -366,6 +366,13 @@ window.JingJiCloud = (() => {
     return map;
   }
 
+  async function driveGetFileMeta(fileId) {
+    const r = await driveFetch(`${DRIVE_API_BASE}/files/${encodeURIComponent(fileId)}?fields=id,md5Checksum,modifiedTime,trashed`, {}, true, 12000);
+    if (r.status === 404) return null;
+    if (!r.ok) return null;
+    return r.json().catch(() => null);
+  }
+
   async function driveDownloadJson(fileId) {
     const r = await driveFetch(`${DRIVE_API_BASE}/files/${encodeURIComponent(fileId)}?alt=media`);
     if (!r.ok) throw new Error('下载云盘数据失败 HTTP ' + r.status);
@@ -589,6 +596,7 @@ window.JingJiCloud = (() => {
         notifyUI('正在连接 Google 云盘…');
         const filesMap = await driveListFolder(auth.fid);
         const stateFile = filesMap.get('state.json');
+        const initialStateSig = stateFile ? `${stateFile.md5Checksum || ''}|${stateFile.modifiedTime || ''}` : '';
         const remoteState = stateFile ? await driveDownloadJson(stateFile.id).catch(() => ({})) : {};
 
         // 1. 上传手机本地新拍/新贴但尚未上云的媒体资产
@@ -841,6 +849,17 @@ window.JingJiCloud = (() => {
         }
 
         if (!stateFile || stateDirtyForRemote) {
+          if (stateFile && initialStateSig) {
+            const latestMeta = await driveGetFileMeta(stateFile.id);
+            if (latestMeta && !latestMeta.trashed) {
+              const nowSig = `${latestMeta.md5Checksum || ''}|${latestMeta.modifiedTime || ''}`;
+              if (nowSig !== initialStateSig) {
+                runtime.rerunRequested = true;
+                notifyUI('检测到电脑端刚同步新内容，正在自动二次合并…');
+                continue;
+              }
+            }
+          }
           notifyUI('正在更新云端热区索引…');
           const finalState = {
             version: 3,
@@ -987,7 +1006,9 @@ window.JingJiCloud = (() => {
       };
       delete base.isSeed;
 
-      if (payload.content !== undefined && payload.content !== null) base.content = String(payload.content);
+      if (payload.content !== undefined && payload.content !== null) {
+        base.content = String(payload.content).replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+      }
       if (payload.title !== undefined && payload.title !== null) base.title = String(payload.title).trim();
       if (payload.kind === 'doc' || payload.kind === 'memo') base.kind = payload.kind;
       if (base.kind === 'doc' && !base.title) {
