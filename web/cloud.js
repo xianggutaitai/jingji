@@ -1076,6 +1076,49 @@ window.JingJiCloud = (() => {
       return jsonResp({ ok: true, note });
     }
 
+    if (path === '/api/tags/rename' && method === 'POST') {
+      const { oldTag: rawOld, newTag: rawNew } = await bodyObj();
+      const oldTag = String(rawOld || '').trim().replace(/^#+/, '').replace(/^\/+|\/+$/g, '').replace(/\s+/g, ' ');
+      const newTag = String(rawNew || '').trim().replace(/^#+/, '').replace(/^\/+|\/+$/g, '').replace(/\s+/g, ' ');
+      if (!oldTag || !newTag) return jsonResp({ ok: false, error: '标签名称不能为空' }, 400);
+      if (/[#\r\n\t<>`'"]/.test(newTag)) return jsonResp({ ok: false, error: '新标签名包含非法字符' }, 400);
+      if (oldTag === newTag) return jsonResp({ ok: true, oldTag, newTag, updatedCount: 0, updatedNotes: [] });
+
+      const escReg = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const tagRe = new RegExp(`(^|[\\s，。；：！？、（）()\\[\\]>*])#${escReg(oldTag)}(?=/|[\\s#，。；：！？、（）()\\[\\]<>\\\`"'.,;!?]|$)`, 'g');
+      const replaceInMd = txt => String(txt || '').split(/(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]+`)/g)
+        .map((seg, i) => (i % 2 === 0 ? seg.replace(tagRe, `$1#${newTag}`) : seg)).join('');
+
+      const allNotes = await idbGetAll('notes');
+      const prefix = oldTag + '/';
+      const now = Date.now();
+      const batchPut = [];
+      const updatedNotes = [];
+
+      for (const prev of allNotes) {
+        if (!prev || !Array.isArray(prev.tags)) continue;
+        if (!prev.tags.some(t => t === oldTag || t.startsWith(prefix))) continue;
+
+        const note = { ...prev };
+        const mapped = note.tags.map(t => t === oldTag ? newTag : (t.startsWith(prefix) ? (newTag + '/' + t.slice(prefix.length)) : t));
+        note.content = replaceInMd(note.content || '');
+        note.tags = [...new Set([...mapped, ...extractInlineTags(note.content)].filter(Boolean))];
+        note.mt = now;
+        note.hash = await computeNoteHash(note);
+        note.excerpt = makeExcerpt(note.content);
+        note.assets = extractAssets(note.content);
+        note.charCount = note.content.length;
+        batchPut.push([note.id, note]);
+        updatedNotes.push(note);
+      }
+
+      if (batchPut.length) {
+        await idbBulkPut('notes', batchPut, []);
+        scheduleStandaloneSync(1800);
+      }
+      return jsonResp({ ok: true, oldTag, newTag, updatedCount: updatedNotes.length, updatedNotes });
+    }
+
     if (path === '/api/trash/empty' && method === 'POST') {
       const allNotes = await idbGetAll('notes');
       const trashedIds = allNotes.filter(n => n && n.trashed && n.id).map(n => n.id);

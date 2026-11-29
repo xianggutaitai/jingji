@@ -65,6 +65,8 @@ window.JingJiApp = (() => {
 
   let quickEditor = null;
   let inlineMemoEditor = null;
+  const inlineEditDrafts = new Map();
+  let renamingOldTag = '';
   let searchDebounceTimer = null;
   let lastKnownSyncAt = 0;
   let sentinelObserver = null;
@@ -98,12 +100,20 @@ window.JingJiApp = (() => {
     }
   }
 
-  function askConfirm({ title = '确认删除此条笔记？', desc = '删除后将移入废纸篓（30天内仍可恢复）。', okText = '确认删除' } = {}) {
+  function askConfirm({
+    title = '确认删除此条笔记？',
+    desc = '删除后将移入废纸篓（30天内仍可恢复）。',
+    okText = '确认删除',
+    cancelText = '取消',
+    danger = true,
+  } = {}) {
     if (confirmCallback) confirmCallback(false);
     return new Promise(resolve => {
       $('confirmTitle').textContent = title;
       $('confirmDesc').textContent = desc;
       $('btnConfirmOk').textContent = okText;
+      $('btnConfirmOk').classList.toggle('is-danger-solid', !!danger);
+      $('btnConfirmCancel').textContent = cancelText;
       $('confirmModal').hidden = false;
       confirmCallback = val => {
         $('confirmModal').hidden = true;
@@ -111,6 +121,84 @@ window.JingJiApp = (() => {
         resolve(val);
       };
     });
+  }
+
+  async function guardUnsavedInlineEdit() {
+    const eid = state.editingMemoId;
+    if (!eid) return true;
+    const curMd = inlineMemoEditor
+      ? inlineMemoEditor.getMarkdown()
+      : (inlineEditDrafts.has(eid) ? inlineEditDrafts.get(eid) : '');
+    const orig = state.notes.find(x => x.id === eid)?.content || '';
+    if (String(curMd || '').trim() === String(orig || '').trim()) {
+      inlineEditDrafts.delete(eid);
+      state.editingMemoId = '';
+      inlineMemoEditor = null;
+      return true;
+    }
+    const wantSave = await askConfirm({
+      title: '正在修订的笔记尚未保存',
+      desc: '是否先保存刚才修改的字句后再继续？',
+      okText: '保存修改',
+      cancelText: '放弃修改',
+      danger: false,
+    });
+    if (wantSave) {
+      await saveMemoInlineEdit(eid, curMd, { skipRender: true });
+    } else {
+      inlineEditDrafts.delete(eid);
+      state.editingMemoId = '';
+      inlineMemoEditor = null;
+    }
+    return true;
+  }
+
+  function openTagRenameModal(tagName) {
+    const clean = String(tagName || '').trim().replace(/^#+/, '');
+    if (!clean) return;
+    renamingOldTag = clean;
+    if ($('lblRenameOldTag')) $('lblRenameOldTag').textContent = '#' + clean;
+    const inp = $('inpRenameNewTag');
+    if (inp) inp.value = clean;
+    if ($('tagRenameModal')) $('tagRenameModal').hidden = false;
+    setTimeout(() => { inp?.focus(); inp?.select(); }, 40);
+  }
+
+  async function submitTagRename() {
+    const oldTag = renamingOldTag;
+    const inp = $('inpRenameNewTag');
+    const newTag = String(inp?.value || '').trim().replace(/^#+/, '').replace(/^\/+|\/+$/g, '').replace(/\s+/g, ' ');
+    if (!oldTag || !newTag) return;
+    if (oldTag === newTag) {
+      $('tagRenameModal').hidden = true;
+      return;
+    }
+    const btn = $('btnConfirmTagRename');
+    if (btn) btn.disabled = true;
+    try {
+      const res = await api('./api/tags/rename', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ oldTag, newTag }),
+      });
+      for (const updated of (res.updatedNotes || [])) {
+        replaceNoteInState(updated);
+      }
+      if (state.filterTag === res.oldTag) {
+        state.filterTag = res.newTag;
+      } else if (state.filterTag.startsWith(res.oldTag + '/')) {
+        state.filterTag = res.newTag + '/' + state.filterTag.slice(res.oldTag.length + 1);
+      }
+      const newRoot = res.newTag.split('/')[0];
+      if (res.newTag.includes('/')) state.expandedTagRoots.add(newRoot);
+      $('tagRenameModal').hidden = true;
+      renderAll();
+      window.JingJiToast?.show?.(`✓ 已将 #${res.oldTag} 更新为 #${res.newTag}（更新 ${res.updatedCount || 0} 则笔记）`, 2800);
+    } catch (err) {
+      alert('重命名标签失败：' + (err.message || err));
+    } finally {
+      if (btn) btn.disabled = false;
+    }
   }
 
   function closeAllMoreMenus() {
@@ -508,8 +596,9 @@ window.JingJiApp = (() => {
     jumpBackTimer = setTimeout(() => { bar.hidden = true; }, 16000);
   }
 
-  function jumpToNoteInStream(nid, opts = {}) {
+  async function jumpToNoteInStream(nid, opts = {}) {
     if (!nid) return;
+    await guardUnsavedInlineEdit();
     const target = state.notes.find(x => x.id === nid);
     if (!target) {
       window.JingJiToast?.show?.('未找到该链接指向的笔记');
@@ -520,6 +609,7 @@ window.JingJiApp = (() => {
     state.filterTag = '';
     state.searchQuery = '';
     $('globalSearchInput').value = '';
+    if ($('btnClearGlobalSearch')) $('btnClearGlobalSearch').hidden = true;
     renderSidebar();
     renderStreamHeader();
 
@@ -1015,6 +1105,36 @@ window.JingJiApp = (() => {
 
     const frag = document.createDocumentFragment();
 
+    const pencilSvg = '<svg class="zen-ico" viewBox="0 0 24 24"><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5Z"/></svg>';
+    const bindTagRenameGesture = (el, tagFull) => {
+      el.oncontextmenu = e => {
+        e.preventDefault();
+        e.stopPropagation();
+        openTagRenameModal(tagFull);
+      };
+      let lpTimer = null;
+      let startX = 0, startY = 0;
+      el.addEventListener('touchstart', e => {
+        if (e.touches.length !== 1) return;
+        startX = e.touches[0].clientX;
+        startY = e.touches[0].clientY;
+        clearTimeout(lpTimer);
+        lpTimer = setTimeout(() => {
+          lpTimer = null;
+          openTagRenameModal(tagFull);
+        }, 520);
+      }, { passive: true });
+      el.addEventListener('touchmove', e => {
+        if (!lpTimer || !e.touches[0]) return;
+        if (Math.abs(e.touches[0].clientX - startX) > 10 || Math.abs(e.touches[0].clientY - startY) > 10) {
+          clearTimeout(lpTimer);
+          lpTimer = null;
+        }
+      }, { passive: true });
+      el.addEventListener('touchend', () => { clearTimeout(lpTimer); lpTimer = null; }, { passive: true });
+      el.addEventListener('touchcancel', () => { clearTimeout(lpTimer); lpTimer = null; }, { passive: true });
+    };
+
     const appendRootEntry = ({ root, cnt, matchingSubs }) => {
       const hasSubs = matchingSubs.length > 0;
       const isRootExpanded = !!q || state.expandedTagRoots.has(root) || state.filterTag.startsWith(root + '/');
@@ -1043,8 +1163,14 @@ window.JingJiApp = (() => {
       const rootBtn = document.createElement('button');
       rootBtn.type = 'button';
       rootBtn.className = 'sb-tag-item';
-      rootBtn.innerHTML = `<span>#${esc(root)}</span><span class="sb-cnt">${cnt}</span>`;
-      rootBtn.onclick = () => {
+      rootBtn.innerHTML = `<span>#${esc(root)}</span><span class="sb-tag-right"><span class="sb-tag-edit-ico" data-rename-tag="${esc(root)}" title="重命名或合并标签">${pencilSvg}</span><span class="sb-cnt">${cnt}</span></span>`;
+      rootBtn.onclick = async e => {
+        if (e.target.closest('[data-rename-tag]')) {
+          e.stopPropagation();
+          openTagRenameModal(root);
+          return;
+        }
+        await guardUnsavedInlineEdit();
         if (state.filterTag === root) state.filterTag = '';
         else {
           state.filterTag = root;
@@ -1053,6 +1179,7 @@ window.JingJiApp = (() => {
         closeMobileBrowseIfOpen();
         renderAll();
       };
+      bindTagRenameGesture(rootBtn, root);
 
       row.append(arrowBtn, rootBtn);
       frag.appendChild(row);
@@ -1066,12 +1193,19 @@ window.JingJiApp = (() => {
           subBtn.type = 'button';
           subBtn.className = 'sb-tag-sub-item' + (state.filterTag === full ? ' is-active' : '');
           const subLabel = full.split('/').slice(1).join('/');
-          subBtn.innerHTML = `<span>└ ${esc(subLabel)}</span><span class="sb-cnt">${scnt}</span>`;
-          subBtn.onclick = () => {
+          subBtn.innerHTML = `<span>└ ${esc(subLabel)}</span><span class="sb-tag-right"><span class="sb-tag-edit-ico" data-rename-tag="${esc(full)}" title="重命名或合并子标签">${pencilSvg}</span><span class="sb-cnt">${scnt}</span></span>`;
+          subBtn.onclick = async e => {
+            if (e.target.closest('[data-rename-tag]')) {
+              e.stopPropagation();
+              openTagRenameModal(full);
+              return;
+            }
+            await guardUnsavedInlineEdit();
             state.filterTag = state.filterTag === full ? '' : full;
             closeMobileBrowseIfOpen();
             renderAll();
           };
+          bindTagRenameGesture(subBtn, full);
           frag.appendChild(subBtn);
         }
 
@@ -1165,6 +1299,13 @@ window.JingJiApp = (() => {
     const isTrash = state.nav === 'trash' && !isTagPage;
 
     $('quickComposerCard').hidden = (isTrash || isReview);
+
+    // 0. 标签页静谧方位文字（纯文字无胶囊、无叉号；轻点可重命名该标签）
+    const quietTagEl = $('currentTagQuietLabel');
+    if (quietTagEl) {
+      quietTagEl.hidden = !isTagPage;
+      quietTagEl.textContent = isTagPage ? `#${state.filterTag}` : '';
+    }
 
     // 1. 标签页左上角 4 种排序选择器（严格仅在 #标签 页展示，保持主速记流纯粹留白；也可按需切换）
     const sortWrap = $('sortMenuWrap');
@@ -1295,20 +1436,23 @@ window.JingJiApp = (() => {
         <button type="button" class="btn ghost tiny" data-act="cancel-edit">取消</button>
         <button type="button" class="btn tiny" data-act="save-edit">保存</button>
       `;
+      const draftMd = inlineEditDrafts.has(n.id) ? inlineEditDrafts.get(n.id) : (n.content || '');
       setTimeout(() => {
         inlineMemoEditor = new window.JingJiEditor({
           mount: card.querySelector('.inline-edit-mount'),
           compact: true,
-          initialMarkdown: n.content || '',
+          initialMarkdown: draftMd,
           rightSlotEl: rightActions,
           onUploadImage: uploadImageFile,
           onOcrImage: ocrImageAsset,
           getSuggestions: getEditorSuggestions,
+          onChange: md => inlineEditDrafts.set(n.id, md),
           onSubmit: async md => saveMemoInlineEdit(n.id, md),
         });
         inlineMemoEditor.focus();
       }, 0);
       rightActions.querySelector('[data-act="cancel-edit"]').onclick = () => {
+        inlineEditDrafts.delete(n.id);
         state.editingMemoId = ''; inlineMemoEditor = null; renderStreamList({ resetScroll: false });
       };
       rightActions.querySelector('[data-act="save-edit"]').onclick = async () => {
@@ -1343,7 +1487,7 @@ window.JingJiApp = (() => {
     const parsed = window.JingJiMarkdown.splitMediaAndRenderCard(contentStr, q);
     const heuristicLong = parsed.plainLen > 190 || parsed.lineCount >= 8;
     const isExpanded = state.expandedMemos.has(n.id);
-    const isCollapsed = heuristicLong && !q && !isExpanded;
+    const isCollapsed = heuristicLong && !isExpanded;
 
     let imgGridHtml = '';
     if (parsed.images.length) {
@@ -1387,7 +1531,7 @@ window.JingJiApp = (() => {
           <div class="memo-collapse-mask" ${isCollapsed ? '' : 'hidden'}>
             <button type="button" class="memo-fold-pill" data-act="toggle-fold">展开 ⌄</button>
           </div>
-          <div class="memo-sticky-collapse" ${(heuristicLong && !q && isExpanded) ? '' : 'hidden'}>
+          <div class="memo-sticky-collapse" ${(heuristicLong && isExpanded) ? '' : 'hidden'}>
             <button type="button" class="memo-fold-pill" data-act="toggle-fold">收起 ⌃</button>
           </div>
         </div>
@@ -1398,7 +1542,10 @@ window.JingJiApp = (() => {
     `;
 
     if (!n.trashed) {
-      card.querySelector('.memo-body')?.addEventListener('dblclick', () => {
+      card.querySelector('.memo-body')?.addEventListener('dblclick', async () => {
+        if (state.editingMemoId && state.editingMemoId !== n.id) {
+          await guardUnsavedInlineEdit();
+        }
         state.editingMemoId = n.id;
         renderStreamList({ resetScroll: false });
       });
@@ -1407,7 +1554,6 @@ window.JingJiApp = (() => {
   }
 
   function syncCardCollapseDOM(card) {
-    if (state.searchQuery.trim()) return;
     const bodyEl = card.querySelector('.memo-body');
     const maskEl = card.querySelector('.memo-collapse-mask');
     const stickyEl = card.querySelector('.memo-sticky-collapse');
@@ -1417,6 +1563,7 @@ window.JingJiApp = (() => {
     const isExpanded = state.expandedMemos.has(nid);
     if (isExpanded) {
       bodyEl.classList.remove('is-collapsed');
+      bodyEl.scrollTop = 0;
       maskEl.hidden = true;
       const cs = getComputedStyle(bodyEl);
       const maxFoldPx = (parseFloat(cs.lineHeight) || 32) * 7.2;
@@ -1425,10 +1572,17 @@ window.JingJiApp = (() => {
     }
 
     bodyEl.classList.add('is-collapsed');
+    bodyEl.scrollTop = 0;
     const overflows = bodyEl.scrollHeight > bodyEl.clientHeight + 20;
     if (overflows) {
       maskEl.hidden = false;
       stickyEl.hidden = true;
+      if (state.searchQuery.trim()) {
+        const hitEl = bodyEl.querySelector('mark.jj-search-hit');
+        if (hitEl && hitEl.offsetTop > bodyEl.clientHeight - 36) {
+          bodyEl.scrollTop = Math.max(0, hitEl.offsetTop - 42);
+        }
+      }
     } else {
       bodyEl.classList.remove('is-collapsed');
       maskEl.hidden = true;
@@ -1585,6 +1739,7 @@ window.JingJiApp = (() => {
 
       const tagChip = e.target.closest('.jj-tag-chip');
       if (tagChip) {
+        await guardUnsavedInlineEdit();
         const tg = tagChip.dataset.tag;
         state.filterTag = state.filterTag === tg ? '' : tg;
         renderAll();
@@ -1684,6 +1839,9 @@ window.JingJiApp = (() => {
         renderStreamHeader();
         renderStreamList({ resetScroll: false });
       } else if (act === 'edit') {
+        if (state.editingMemoId && state.editingMemoId !== n.id) {
+          await guardUnsavedInlineEdit();
+        }
         state.editingMemoId = n.id;
         renderStreamList({ resetScroll: false });
       } else if (act === 'copy') {
@@ -1757,7 +1915,7 @@ window.JingJiApp = (() => {
     }
   });
 
-  async function saveMemoInlineEdit(nid, md) {
+  async function saveMemoInlineEdit(nid, md, { skipRender = false } = {}) {
     if (isSavingInline) return;
     isSavingInline = true;
     try {
@@ -1766,9 +1924,12 @@ window.JingJiApp = (() => {
         body: JSON.stringify({ id: nid, content: md }),
       });
       replaceNoteInState(d.note);
+      inlineEditDrafts.delete(nid);
       state.editingMemoId = ''; inlineMemoEditor = null;
-      renderSidebar();
-      renderStreamList({ resetScroll: false });
+      if (!skipRender) {
+        renderSidebar();
+        renderStreamList({ resetScroll: false });
+      }
     } finally {
       isSavingInline = false;
     }
@@ -1909,15 +2070,40 @@ window.JingJiApp = (() => {
       if (m) jumpToNoteInStream(m[1]);
     });
 
+    if ($('currentTagQuietLabel')) {
+      $('currentTagQuietLabel').onclick = () => {
+        if (state.filterTag) openTagRenameModal(state.filterTag);
+      };
+    }
+    if ($('btnConfirmTagRename')) $('btnConfirmTagRename').onclick = () => submitTagRename();
+    if ($('inpRenameNewTag')) {
+      $('inpRenameNewTag').addEventListener('keydown', e => {
+        if (e.key === 'Enter') { e.preventDefault(); submitTagRename(); }
+      });
+    }
+
+    const wsEl = $('streamWorkspace');
+    const backTopBtn = $('btnBackToTop');
+    if (wsEl && backTopBtn) {
+      wsEl.addEventListener('scroll', () => {
+        backTopBtn.hidden = wsEl.scrollTop < 1100;
+      }, { passive: true });
+      backTopBtn.onclick = () => {
+        wsEl.scrollTo({ top: 0, behavior: 'smooth' });
+      };
+    }
+
     submitBtnEl.onclick = () => submitNewMemo();
-    $('btnBrandHome').onclick = () => {
+    $('btnBrandHome').onclick = async () => {
+      await guardUnsavedInlineEdit();
       state.filterTag = '';
       switchNav('all');
       closeMobileBrowseIfOpen();
     };
 
     document.querySelectorAll('#primaryNav .sb-item').forEach(btn => {
-      btn.onclick = () => {
+      btn.onclick = async () => {
+        await guardUnsavedInlineEdit();
         state.filterTag = '';
         switchNav(btn.dataset.nav);
         closeMobileBrowseIfOpen();
@@ -1938,16 +2124,56 @@ window.JingJiApp = (() => {
       renderTagTree(state.notes.filter(n => !n.trashed));
     };
 
+    const clearTagBtn = $('btnClearTagSearch');
     $('tagFilterInput').addEventListener('input', e => {
       state.tagSearchQuery = e.target.value;
+      if (clearTagBtn) clearTagBtn.hidden = !state.tagSearchQuery.length;
       renderTagTree(state.notes.filter(n => !n.trashed));
     });
+    $('tagFilterInput').addEventListener('keydown', e => {
+      if (e.key === 'Escape' && $('tagFilterInput').value) {
+        e.stopPropagation();
+        $('tagFilterInput').value = '';
+        state.tagSearchQuery = '';
+        if (clearTagBtn) clearTagBtn.hidden = true;
+        renderTagTree(state.notes.filter(n => !n.trashed));
+      }
+    });
+    if (clearTagBtn) {
+      clearTagBtn.onclick = () => {
+        $('tagFilterInput').value = '';
+        state.tagSearchQuery = '';
+        clearTagBtn.hidden = true;
+        renderTagTree(state.notes.filter(n => !n.trashed));
+        $('tagFilterInput').focus();
+      };
+    }
 
+    const clearSearchBtn = $('btnClearGlobalSearch');
     $('globalSearchInput').addEventListener('input', e => {
       state.searchQuery = e.target.value;
+      if (clearSearchBtn) clearSearchBtn.hidden = !state.searchQuery.length;
       clearTimeout(searchDebounceTimer);
       searchDebounceTimer = setTimeout(() => renderStreamList({ resetScroll: true }), 120);
     });
+    $('globalSearchInput').addEventListener('keydown', e => {
+      if (e.key === 'Escape' && $('globalSearchInput').value) {
+        e.stopPropagation();
+        $('globalSearchInput').value = '';
+        state.searchQuery = '';
+        if (clearSearchBtn) clearSearchBtn.hidden = true;
+        renderStreamList({ resetScroll: true });
+      }
+    });
+    if (clearSearchBtn) {
+      clearSearchBtn.onclick = () => {
+        $('globalSearchInput').value = '';
+        state.searchQuery = '';
+        clearSearchBtn.hidden = true;
+        renderStreamList({ resetScroll: true });
+        $('globalSearchInput').focus();
+      };
+    }
 
     $('btnSyncJingduNotes').onclick = async () => {
       const btn = $('btnSyncJingduNotes');
@@ -2077,6 +2303,7 @@ window.JingJiApp = (() => {
         $('shareCardModal').hidden = true;
         $('relatedModal').hidden = true;
         $('historyModal').hidden = true;
+        if ($('tagRenameModal')) $('tagRenameModal').hidden = true;
       }
     });
 

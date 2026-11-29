@@ -127,6 +127,13 @@ code {
 
 .muted { color: var(--muted); }
 
+input[type="search"]::-webkit-search-cancel-button,
+input[type="search"]::-webkit-search-decoration {
+  -webkit-appearance: none;
+  appearance: none;
+  display: none;
+}
+
 .inp {
   background: var(--card); border: 1px solid var(--line); color: var(--fg);
   border-radius: 10px; padding: 0.5em 0.8em; outline: none; width: 100%;
@@ -134,6 +141,16 @@ code {
 }
 .inp:focus { border-color: var(--accent); }
 .inp.tiny { padding: 0.34em 0.62em; font-size: 0.9em; border-radius: 9px; }
+.inp.has-clear { padding-right: 2.05em !important; }
+
+.inp-clear-btn {
+  position: absolute; right: 0.42em; top: 50%; transform: translateY(-50%);
+  width: 20px; height: 20px; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 11px; line-height: 1; color: var(--muted); opacity: 0.72;
+  transition: background var(--dur), color var(--dur), opacity var(--dur);
+}
+.inp-clear-btn:hover { background: color-mix(in srgb, var(--fg) 8%, transparent); color: var(--fg); opacity: 1; }
 
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 0.35em;
@@ -266,7 +283,8 @@ html[data-theme="black"] .btn:not(.ghost) { color: #0e1416; }
   padding: 0.1em 0.38em; border-radius: 6px;
 }
 .sb-link-btn:hover { background: var(--accent-soft); }
-.sb-tag-search { padding: 0 0.35em 0.52em; }
+.sb-tag-search { position: relative; padding: 0 0.35em 0.52em; }
+.sb-tag-search .inp-clear-btn { right: 0.72em; top: calc(50% - 0.26em); }
 .sb-tag-search .inp {
   background: color-mix(in srgb, var(--card) 78%, transparent);
   font-size: 0.92em; padding: 0.36em 0.68em; border-radius: 8px;
@@ -293,6 +311,16 @@ html[data-theme="black"] .btn:not(.ghost) { color: #0e1416; }
   color: inherit; text-align: left;
 }
 .sb-tag-item > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sb-tag-right { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.sb-tag-edit-ico {
+  width: 20px; height: 20px; border-radius: 5px; padding: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  color: var(--muted); opacity: 0; transition: opacity var(--dur), color var(--dur), background var(--dur);
+}
+.sb-tag-edit-ico .zen-ico { width: 12px; height: 12px; }
+.sb-tag-row:hover .sb-tag-edit-ico,
+.sb-tag-sub-item:hover .sb-tag-edit-ico { opacity: 0.62; }
+.sb-tag-edit-ico:hover { opacity: 1 !important; color: var(--accent); background: color-mix(in srgb, var(--fg) 6%, transparent); }
 .sb-tag-sub-item {
   display: flex; align-items: center; justify-content: space-between; gap: 0.4em;
   padding: 0.38em 0.58em 0.38em 1.72em; border-radius: 8px; font-size: 0.94em;
@@ -368,7 +396,15 @@ html[data-theme="black"] .btn:not(.ghost) { color: #0e1416; }
   display: flex; align-items: center; justify-content: space-between; gap: 0.8em;
   margin-bottom: 1.15em; min-height: 36px;
 }
-.tb-left { display: flex; align-items: center; gap: 0.48em; min-width: 0; flex-shrink: 0; }
+.tb-left { display: flex; align-items: center; gap: 0.42em; min-width: 0; flex-shrink: 0; }
+.zen-tag-quiet-title {
+  display: inline-block; max-width: clamp(92px, 24vw, 210px);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  padding: 0.18em 0.22em; border-radius: 6px;
+  font-size: 0.89em; font-weight: 500; color: color-mix(in srgb, var(--fg) 84%, var(--muted));
+  letter-spacing: 0.02em; transition: color var(--dur), background var(--dur);
+}
+.zen-tag-quiet-title:hover { color: var(--accent); background: color-mix(in srgb, var(--card) 70%, transparent); }
 .zen-sort-wrap { position: relative; display: inline-flex; align-items: center; }
 .zen-review-tools { display: inline-flex; align-items: center; gap: 0.28em; }
 
@@ -432,6 +468,7 @@ html[data-theme="black"] .btn:not(.ghost) { color: #0e1416; }
 .tb-filter-chip button:hover { opacity: 1; }
 
 .tb-right { display: flex; align-items: center; gap: 0.5em; }
+.search-box { position: relative; display: inline-flex; align-items: center; }
 .search-inp {
   width: 228px; padding: 0.36em 0.88em; font-size: 0.87em;
   border-radius: 99px;
@@ -1223,6 +1260,31 @@ mark.rel-kw-hit {
 }
 .jump-back-close:hover { background: var(--hover); color: var(--fg); }
 
+/* 深翻长列表时的半透明隐形「回到顶部 ↑」微钮 */
+.back-top-fab {
+  position: fixed;
+  right: max(22px, calc(50vw - 455px));
+  bottom: calc(26px + env(safe-area-inset-bottom));
+  z-index: 62;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--card) 86%, transparent);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  box-shadow: 0 4px 16px rgba(16, 32, 36, 0.08);
+  opacity: 0.78;
+  transition: opacity 0.2s ease, transform 0.2s ease, color var(--dur), border-color var(--dur);
+}
+.back-top-fab .zen-ico { width: 15px; height: 15px; stroke-width: 1.75; }
+.back-top-fab:hover { opacity: 1; color: var(--accent); border-color: var(--accent); transform: translateY(-2px); }
+html.is-kb-open .back-top-fab { display: none !important; }
+
 /* 历史修改版本列表 */
 .hist-cur-badge {
   display: inline-block;
@@ -1364,12 +1426,17 @@ mark.rel-kw-hit {
 
   .composer-card { padding: 0.78em 0.95em 0.7em; margin-bottom: 1.15em; }
   .memo-card { padding: 1.05em 1.1em 1.1em; }
-  .memo-ops { opacity: 0.85; }
-  .memo-more-trigger { width: 28px; height: 26px; border-radius: 6px; }
-  .memo-more-trigger .zen-dots-ico { width: 15px; height: 15px; }
-  .memo-more-menu { min-width: 122px; padding: 5px; border-radius: 11px; }
-  .memo-menu-item { padding: 8px 11px; gap: 8px; font-size: 14.5px; border-radius: 7px; }
-  .memo-menu-item .zen-ico { width: 15px; height: 15px; }
+  .memo-head { gap: 0.3em 0.45em; }
+  .memo-ops { opacity: 0.68; gap: 1px; margin-right: -2px; }
+  .memo-op-btn { font-size: 12px; padding: 3px 5.5px; border-radius: 5px; }
+  .memo-more-trigger { width: 24px; height: 23px; border-radius: 5px; margin-left: 1px; }
+  .memo-more-trigger .zen-dots-ico { width: 13.5px; height: 13.5px; }
+  .memo-more-menu { min-width: 118px; padding: 5px; border-radius: 10px; }
+  .memo-menu-item { padding: 8px 11px; gap: 8px; font-size: 14px; border-radius: 7px; }
+  .memo-menu-item .zen-ico { width: 14.5px; height: 14.5px; }
+  .sb-tag-edit-ico { display: none; }
+  .zen-tag-quiet-title { max-width: 86px; font-size: 0.84em; }
+  .back-top-fab { right: 16px; bottom: calc(20px + env(safe-area-inset-bottom)); width: 35px; height: 35px; }
   .jje-tbtn { min-height: 34px; padding: 0.3em 0.52em; }
 
   /* 保持原有上输入区、下图标栏布局；弹出软键盘时自动收敛输入区最大高度，使底部工具栏始终悬于 iOS 配件栏上方 */

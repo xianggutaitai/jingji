@@ -14,7 +14,7 @@
   <link rel="apple-touch-icon" sizes="180x180" href="./web/icon-180.png?v=wn2"/>
   <link rel="icon" type="image/png" sizes="180x180" href="./web/icon-180.png?v=wn2"/>
   <link rel="manifest" href="./manifest.json"/>
-  <link rel="stylesheet" href="./web/style.css?v=1482c9937e"/>
+  <link rel="stylesheet" href="./web/style.css?v=f86e69c523"/>
 </head>
 <body>
   <div id="offlineBanner" class="offline-banner" hidden>
@@ -82,7 +82,8 @@
         </div>
         <div id="tagSecBody">
           <div id="tagFilterWrap" class="sb-tag-search" hidden>
-            <input type="search" id="tagFilterInput" class="inp tiny" placeholder="寻觅标签…"/>
+            <input type="search" id="tagFilterInput" class="inp tiny has-clear" placeholder="寻觅标签…"/>
+            <button type="button" class="inp-clear-btn" id="btnClearTagSearch" title="清空筛选" aria-label="清空筛选" hidden>✕</button>
           </div>
           <div id="tagTree" class="sb-tag-list"></div>
         </div>
@@ -105,7 +106,10 @@
               <svg class="zen-ico" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h11"/></svg>
             </button>
 
-            <!-- 标签页 / 笔记列表左上角 4 种排序菜单 -->
+            <!-- 标签页静谧方位文字（无底色、无叉号；轻点亦可直接重命名该标签） -->
+            <button type="button" class="zen-tag-quiet-title" id="currentTagQuietLabel" title="点击可重命名或合并此标签" hidden></button>
+
+            <!-- 标签页左上角 4 种排序菜单 -->
             <div class="zen-sort-wrap" id="sortMenuWrap" hidden>
               <button type="button" class="zen-subtle-action" id="btnSortTrigger" title="切换笔记排序方式">
                 <svg class="zen-ico" viewBox="0 0 24 24"><path d="M7 4v16m0 0l-3.5-3.5M7 20l3.5-3.5M17 20V4m0 0l-3.5 3.5M17 4l3.5 3.5"/></svg>
@@ -139,7 +143,8 @@
           </div>
           <div class="tb-right">
             <div class="search-box">
-              <input type="search" id="globalSearchInput" class="inp search-inp" placeholder="寻觅字句或 #标签…"/>
+              <input type="search" id="globalSearchInput" class="inp search-inp has-clear" placeholder="寻觅字句或 #标签…"/>
+              <button type="button" class="inp-clear-btn" id="btnClearGlobalSearch" title="清空搜索 (Esc)" aria-label="清空搜索" hidden>✕</button>
             </div>
             <div class="font-stepper desktop-only" title="调节字号（点击中间打开完整外观面板）">
               <button type="button" class="fs-step-btn" data-fs-delta="-1" title="缩小字号 (Alt+-)">A-</button>
@@ -329,13 +334,39 @@
     </div>
   </div>
 
+  <!-- ══════════════ 深翻回到顶部隐形微钮 ══════════════ -->
+  <button type="button" class="back-top-fab" id="btnBackToTop" title="回到顶部" aria-label="回到顶部" hidden>
+    <svg class="zen-ico" viewBox="0 0 24 24"><path d="M12 19V5m0 0l-5.5 5.5M12 5l5.5 5.5"/></svg>
+  </button>
+
   <!-- ══════════════ 笔记链接跳转返回浮条 ══════════════ -->
   <div id="jumpBackBar" class="jump-back-bar" hidden>
     <button type="button" class="jump-back-btn" id="btnJumpBack">↩ 返回刚才的笔记</button>
     <button type="button" class="jump-back-close" id="btnJumpBackClose" title="关闭">✕</button>
   </div>
 
-  <!-- ══════════════ 弹窗 6：删除二次确认 ══════════════ -->
+  <!-- ══════════════ 弹窗 6：标签重命名 / 合并 ══════════════ -->
+  <div id="tagRenameModal" class="modal-backdrop" hidden>
+    <div class="modal-panel" style="max-width:390px">
+      <div class="modal-head">
+        <h3>重命名 / 合并标签</h3>
+        <button type="button" class="modal-close" data-close="tagRenameModal">✕</button>
+      </div>
+      <div class="modal-body" style="padding:1.25em 1.35em">
+        <div class="muted" style="font-size:.86em;line-height:1.65;margin-bottom:.85em">
+          原标签：<b id="lblRenameOldTag" style="color:var(--fg)"></b><br/>
+          若改为已有标签名，相关笔记及子标签将自动无损合并。
+        </div>
+        <input type="text" id="inpRenameNewTag" class="inp" placeholder="输入新的标签名（无需带 #）" maxlength="48"/>
+        <div style="display:flex;justify-content:flex-end;gap:.55em;margin-top:1.15em">
+          <button type="button" class="btn ghost tiny" data-close="tagRenameModal">取消</button>
+          <button type="button" class="btn tiny" id="btnConfirmTagRename">确认修改</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══════════════ 弹窗 7：二次确认（删除 / 未存修订提醒） ══════════════ -->
   <div id="confirmModal" class="modal-backdrop" hidden>
     <div class="modal-panel" style="max-width:360px">
       <div class="modal-body" style="padding:1.45em 1.4em 1.25em">
@@ -365,11 +396,11 @@
     <button type="button" class="lightbox-nav is-next" id="btnLightboxNext" title="下一张 (→)" hidden>›</button>
   </div>
 
-  <script src="./web/qr.js?v=1482c9937e"></script>
-  <script src="./web/cloud.js?v=1482c9937e"></script>
-  <script src="./web/editor.js?v=1482c9937e"></script>
-  <script src="./web/share-card.js?v=1482c9937e"></script>
-  <script src="./web/app.js?v=1482c9937e"></script>
-  <script src="./web/mobile-ux.js?v=1482c9937e"></script>
+  <script src="./web/qr.js?v=f86e69c523"></script>
+  <script src="./web/cloud.js?v=f86e69c523"></script>
+  <script src="./web/editor.js?v=f86e69c523"></script>
+  <script src="./web/share-card.js?v=f86e69c523"></script>
+  <script src="./web/app.js?v=f86e69c523"></script>
+  <script src="./web/mobile-ux.js?v=f86e69c523"></script>
 </body>
 </html>
