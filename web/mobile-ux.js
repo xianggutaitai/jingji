@@ -9,16 +9,37 @@
 window.JingJiToast = (() => {
   let el = null;
   let timer = null;
-  function show(msg, ms = 2200) {
+  function show(msg, ms = 2200, opts = null) {
     if (!el) {
       el = document.createElement('div');
       el.className = 'jj-toast';
       document.body.appendChild(el);
     }
-    el.textContent = msg;
+    el.innerHTML = '';
+    const txtSpan = document.createElement('span');
+    txtSpan.textContent = msg;
+    el.appendChild(txtSpan);
+
+    if (opts && opts.actionText && typeof opts.onAction === 'function') {
+      el.classList.add('has-action');
+      const actBtn = document.createElement('button');
+      actBtn.type = 'button';
+      actBtn.className = 'jj-toast-act';
+      actBtn.textContent = opts.actionText;
+      actBtn.onclick = e => {
+        e.stopPropagation();
+        clearTimeout(timer);
+        el.classList.remove('is-show', 'has-action');
+        opts.onAction();
+      };
+      el.appendChild(actBtn);
+    } else {
+      el.classList.remove('has-action');
+    }
+
     el.classList.add('is-show');
     clearTimeout(timer);
-    timer = setTimeout(() => el.classList.remove('is-show'), ms);
+    timer = setTimeout(() => el.classList.remove('is-show', 'has-action'), ms);
   }
   return { show };
 })();

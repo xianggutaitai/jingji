@@ -422,6 +422,9 @@ window.JingJiCloud = (() => {
       runtime.lastSyncAt = meta.lastSyncAt || 0;
       runtime.syncedNotes = meta.syncedNotes || 0;
       runtime.syncedAssets = meta.syncedAssets || 0;
+      runtime.lastStateFileId = meta.lastStateFileId || '';
+      runtime.lastStateVerSig = meta.lastStateVerSig || '';
+      runtime.localDirty = !!meta.localDirty;
     }
     const existingFolders = await idbGetAll('folders').catch(() => []);
     if (!existingFolders.length) {
@@ -440,6 +443,9 @@ window.JingJiCloud = (() => {
       lastSyncAt: runtime.lastSyncAt,
       syncedNotes: runtime.syncedNotes,
       syncedAssets: runtime.syncedAssets,
+      lastStateFileId: runtime.lastStateFileId || '',
+      lastStateVerSig: runtime.lastStateVerSig || '',
+      localDirty: !!runtime.localDirty,
     });
   }
 
@@ -539,45 +545,103 @@ window.JingJiCloud = (() => {
     return u;
   }
 
+  function peekCachedMediaUrl(rawSrc) {
+    if (!IS_CLOUD_STANDALONE) return rawSrc;
+    const m = String(rawSrc || '').match(/\/api\/media\/([a-f0-9]{16,64}\.[a-z0-9]{2,5})(?:[?#]|$)/i);
+    if (!m) return '';
+    return assetBlobUrls.get(m[1].toLowerCase()) || '';
+  }
+
+  async function resolveMediaUrl(rawSrc) {
+    if (!IS_CLOUD_STANDALONE) return rawSrc;
+    const m = String(rawSrc || '').match(/\/api\/media\/([a-f0-9]{16,64}\.[a-z0-9]{2,5})(?:[?#]|$)/i);
+    if (!m) return rawSrc;
+    const aname = m[1].toLowerCase();
+    if (assetBlobUrls.has(aname)) return assetBlobUrls.get(aname);
+    await ensureStandaloneMetaLoaded();
+    await loadAuth();
+    const rec = await loadAssetIntoIDB(aname);
+    if (rec && rec.blob) {
+      const blobUrl = getOrCreateAssetBlobUrl(aname, rec.blob);
+      document.querySelectorAll(`img[data-asset="${aname}"], audio[data-asset="${aname}"]`).forEach(el => {
+        el.src = blobUrl;
+        el.dataset.hydrated = '1';
+        delete el.dataset.loadFailed;
+        mediaObserver?.unobserve(el);
+      });
+      return blobUrl;
+    }
+    return rawSrc;
+  }
+
+  async function hydrateElementMedia(el) {
+    if (!el || el.dataset.hydrated === '1' || el.dataset.hydrating === '1') return false;
+    const aname = (el.dataset.asset || '').toLowerCase();
+    if (!aname) return false;
+    if (assetBlobUrls.has(aname)) {
+      el.src = assetBlobUrls.get(aname);
+      el.dataset.hydrated = '1';
+      delete el.dataset.loadFailed;
+      mediaObserver?.unobserve(el);
+      return true;
+    }
+    el.dataset.hydrating = '1';
+    try {
+      const rec = await loadAssetIntoIDB(aname);
+      if (rec && rec.blob) {
+        el.src = getOrCreateAssetBlobUrl(aname, rec.blob);
+        el.dataset.hydrated = '1';
+        delete el.dataset.loadFailed;
+        mediaObserver?.unobserve(el);
+        return true;
+      }
+      el.dataset.loadFailed = '1';
+      return false;
+    } finally {
+      delete el.dataset.hydrating;
+    }
+  }
+
   const mediaObserver = typeof IntersectionObserver !== 'undefined'
     ? new IntersectionObserver(entries => {
         for (const ent of entries) {
           if (!ent.isIntersecting) continue;
-          const el = ent.target;
-          mediaObserver.unobserve(el);
-          const aname = (el.dataset.asset || '').toLowerCase();
-          if (!aname) continue;
-          loadAssetIntoIDB(aname).then(rec => {
-            if (rec && rec.blob) {
-              el.src = getOrCreateAssetBlobUrl(aname, rec.blob);
-              el.dataset.hydrated = '1';
-            }
-          });
+          hydrateElementMedia(ent.target);
         }
       }, { rootMargin: '260px 0px' })
     : null;
 
-  async function hydrateVisibleImages() {
+  async function hydrateVisibleImages({ retryFailedVisible = false } = {}) {
     if (!IS_CLOUD_STANDALONE) return;
     const els = document.querySelectorAll('img[data-asset], audio[data-asset]');
+    const vh = window.innerHeight || 900;
     for (const el of els) {
       if (el.dataset.hydrated === '1') continue;
       const aname = (el.dataset.asset || '').toLowerCase();
       if (aname && assetBlobUrls.has(aname)) {
         el.src = assetBlobUrls.get(aname);
         el.dataset.hydrated = '1';
+        delete el.dataset.loadFailed;
+        mediaObserver?.unobserve(el);
         continue;
       }
-      if (mediaObserver) mediaObserver.observe(el);
-      else {
-        const rec = await loadAssetIntoIDB(aname);
-        if (rec?.blob) { el.src = getOrCreateAssetBlobUrl(aname, rec.blob); el.dataset.hydrated = '1'; }
+      if (mediaObserver) {
+        if (retryFailedVisible || el.dataset.loadFailed === '1') {
+          const rect = el.getBoundingClientRect();
+          if (rect.bottom >= -260 && rect.top <= vh + 260) {
+            hydrateElementMedia(el);
+            continue;
+          }
+        }
+        mediaObserver.observe(el);
+      } else {
+        await hydrateElementMedia(el);
       }
     }
   }
 
   /* ══════════════════════ 手机端 v3 分包 + 热区双向合并主流程 ══════════════════════ */
-  async function syncStandaloneWithDrive({ silent = false } = {}) {
+  async function syncStandaloneWithDrive({ silent = false, probeOnlyIfClean = false } = {}) {
     await ensureStandaloneMetaLoaded();
     const auth = await loadAuth();
     if (!auth) return { ok: false, reason: '尚未连接 Google 云盘' };
@@ -591,6 +655,19 @@ window.JingJiCloud = (() => {
     };
 
     try {
+      // 手机端切回前台轻量元数据探针：若本地无未同步改动，仅校验 state.json 的 md5Checksum 是否变化
+      if (probeOnlyIfClean && !runtime.localDirty && !runtime.lastError && runtime.lastStateFileId && runtime.lastStateVerSig) {
+        const probeMeta = await driveGetFileMeta(runtime.lastStateFileId).catch(() => null);
+        if (probeMeta && !probeMeta.trashed) {
+          const curSig = `${probeMeta.md5Checksum || ''}|${probeMeta.modifiedTime || ''}`;
+          if (curSig === runtime.lastStateVerSig) {
+            notifyUI(`已同步（${runtime.syncedNotes || 0} 条笔记）`);
+            setTimeout(() => hydrateVisibleImages({ retryFailedVisible: true }), 60);
+            return { ok: true, fastProbed: true, lastSyncAt: runtime.lastSyncAt };
+          }
+        }
+      }
+
       do {
         runtime.rerunRequested = false;
         notifyUI('正在连接 Google 云盘…');
@@ -848,6 +925,8 @@ window.JingJiCloud = (() => {
           await idbBulkPut('notes', batchPutEntries, batchDelKeys);
         }
 
+        let finalStateFileId = stateFile?.id || '';
+        let finalStateVerSig = initialStateSig;
         if (!stateFile || stateDirtyForRemote) {
           if (stateFile && initialStateSig) {
             const latestMeta = await driveGetFileMeta(stateFile.id);
@@ -871,7 +950,9 @@ window.JingJiCloud = (() => {
             pack: packMeta,
             hotNotes: finalHotNotes,
           };
-          await driveUploadMultipart(auth.fid, 'state.json', JSON.stringify(finalState), 'application/json; charset=utf-8', stateFile?.id);
+          const upState = await driveUploadMultipart(auth.fid, 'state.json', JSON.stringify(finalState), 'application/json; charset=utf-8', stateFile?.id);
+          finalStateFileId = upState.id || finalStateFileId;
+          finalStateVerSig = `${upState.md5Checksum || ''}|${upState.modifiedTime || ''}`;
         }
 
         let activeCount = 0;
@@ -879,13 +960,16 @@ window.JingJiCloud = (() => {
         runtime.lastSyncAt = Date.now();
         runtime.syncedNotes = activeCount;
         runtime.syncedAssets = Object.keys(remoteAssetsIdx).length;
+        runtime.lastStateFileId = finalStateFileId;
+        runtime.lastStateVerSig = finalStateVerSig;
+        runtime.localDirty = false;
         await persistStandaloneMeta();
         notifyUI(`已同步（${activeCount} 条笔记）`);
 
         if (batchPutEntries.length || batchDelKeys.length || foldersChanged) {
           window.JingJiApp?.reloadDataSilently?.();
         }
-        setTimeout(() => hydrateVisibleImages(), 100);
+        setTimeout(() => hydrateVisibleImages({ retryFailedVisible: true }), 100);
       } while (runtime.rerunRequested);
 
       return { ok: true, lastSyncAt: runtime.lastSyncAt };
@@ -900,11 +984,17 @@ window.JingJiCloud = (() => {
     }
   }
 
-  function scheduleStandaloneSync(delayMs = 2000) {
-    if (!IS_CLOUD_STANDALONE || !runtime.auth) return;
+  function scheduleStandaloneSync(delayMs = 2000, { markDirty = true } = {}) {
+    if (!IS_CLOUD_STANDALONE) return;
+    if (markDirty) {
+      runtime.localDirty = true;
+      persistStandaloneMeta().catch(() => {});
+    }
+    if (!runtime.auth) return;
     clearTimeout(runtime.syncTimer);
+    const probeOnly = !markDirty && !runtime.localDirty;
     runtime.syncTimer = setTimeout(() => {
-      syncStandaloneWithDrive({ silent: true }).catch(() => {});
+      syncStandaloneWithDrive({ silent: true, probeOnlyIfClean: probeOnly }).catch(() => {});
     }, delayMs);
   }
 
@@ -1291,9 +1381,15 @@ window.JingJiCloud = (() => {
 
   if (IS_CLOUD_STANDALONE) {
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
-    window.addEventListener('online', () => scheduleStandaloneSync(800));
+    window.addEventListener('online', () => {
+      hydrateVisibleImages({ retryFailedVisible: true });
+      scheduleStandaloneSync(700, { markDirty: false });
+    });
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible') scheduleStandaloneSync(600);
+      if (document.visibilityState === 'visible') {
+        hydrateVisibleImages({ retryFailedVisible: true });
+        scheduleStandaloneSync(600, { markDirty: false });
+      }
     });
 
     (async () => {
@@ -1660,9 +1756,11 @@ window.JingJiCloud = (() => {
             <button type="button" class="btn" id="btnPcSyncNow">${st.syncing ? '正在同步…' : '↻ 立即双向同步'}</button>
             <button type="button" class="btn ghost" id="btnPcBackupNow">🛡 生成本地安全快照</button>
             <button type="button" class="btn ghost" id="btnToggleSnapList">查看本地快照记录 ▾</button>
+            <button type="button" class="btn ghost" id="btnScanOrphanMedia">附件体检</button>
             <button type="button" class="btn ghost" id="btnPcDisconnect">断开账号</button>
           </div>
           <div id="pcSnapListBox" class="snap-list-box" hidden></div>
+          <div id="pcOrphanMediaBox" class="snap-list-box" hidden></div>
         ` : `
           <p class="muted" style="margin:.8em 0;line-height:1.7">
             采用零服务器 Google Drive 冷热分包架构，在云盘建立全新独立的 <b>「静记同步库」</b>，与静读书库完全隔离。
@@ -1672,8 +1770,10 @@ window.JingJiCloud = (() => {
             ${st.configured ? `<button type="button" class="btn ghost" id="btnStartOAuth">重新浏览器授权连接</button>` : ''}
             <button type="button" class="btn ghost" id="btnPcBackupNow">🛡 生成本地安全快照</button>
             <button type="button" class="btn ghost" id="btnToggleSnapList">查看本地快照记录 ▾</button>
+            <button type="button" class="btn ghost" id="btnScanOrphanMedia">附件体检</button>
           </div>
           <div id="pcSnapListBox" class="snap-list-box" hidden></div>
+          <div id="pcOrphanMediaBox" class="snap-list-box" hidden></div>
         `}
       </div>
 
@@ -1797,6 +1897,61 @@ window.JingJiCloud = (() => {
       };
     }
 
+    const orphanBox = body.querySelector('#pcOrphanMediaBox');
+    const btnScanOrphans = body.querySelector('#btnScanOrphanMedia');
+    const runOrphanScanUI = async () => {
+      if (!orphanBox) return;
+      orphanBox.hidden = false;
+      orphanBox.innerHTML = '<div class="muted" style="padding:.35em 0">正在核对全部笔记、废纸篓与历史版本引用…</div>';
+      try {
+        const or = await window.fetch('./api/media/orphans');
+        const od = await or.json();
+        if (!od.ok) throw new Error(od.error || '扫描失败');
+        const recentHint = od.protectedRecentCount ? `（另有 ${od.protectedRecentCount} 个近 7 天新附件自动处于保护期）` : '';
+        if (!od.orphanCount) {
+          orphanBox.innerHTML = `<div class="muted" style="padding:.35em .2em;line-height:1.6">✓ 附件库非常干净：共 <b>${od.totalMediaCount}</b> 个图片/语音均被正常引用${recentHint}，无需清理。</div>`;
+          return;
+        }
+        const sizeLabel = od.orphanSizeKB >= 1024 ? `${(od.orphanSizeKB / 1024).toFixed(2)} MB` : `${od.orphanSizeKB} KB`;
+        orphanBox.innerHTML = `
+          <div class="snap-item-row">
+            <div class="snap-item-meta">
+              <span class="snap-item-name">发现 ${od.orphanCount} 个未引用孤儿附件（共 ${escHtml(sizeLabel)}）</span>
+              <span class="snap-item-sub">已排除近 7 天新文件、废纸篓及全部历史版本引用 · 清理后仍保留在本地回收站 90 天</span>
+            </div>
+            <button type="button" class="btn ghost tiny" id="btnCleanOrphanMediaNow">一键清理</button>
+          </div>
+        `;
+        orphanBox.querySelector('#btnCleanOrphanMediaNow').onclick = async e => {
+          const cb = e.currentTarget;
+          cb.disabled = true;
+          cb.textContent = '清理中…';
+          try {
+            const cr = await window.fetch('./api/media/cleanup-orphans', { method: 'POST', body: '{}' });
+            const cd = await cr.json();
+            if (!cd.ok) throw new Error(cd.error || '清理失败');
+            await runOrphanScanUI();
+            window.JingJiToast?.show?.(`✓ 已安全清理 ${cd.cleanedCount} 个孤儿附件`, 2800);
+          } catch (err) {
+            alert('清理未引用附件失败：' + (err.message || err));
+            cb.disabled = false;
+            cb.textContent = '一键清理';
+          }
+        };
+      } catch (e) {
+        orphanBox.innerHTML = `<div class="cloud-err">附件体检失败：${escHtml(e.message || e)}</div>`;
+      }
+    };
+    if (btnScanOrphans && orphanBox) {
+      btnScanOrphans.onclick = async () => {
+        if (!orphanBox.hidden) {
+          orphanBox.hidden = true;
+          return;
+        }
+        await runOrphanScanUI();
+      };
+    }
+
     const btnBak = body.querySelector('#btnPcBackupNow');
     if (btnBak) {
       btnBak.onclick = async () => {
@@ -1858,8 +2013,10 @@ window.JingJiCloud = (() => {
     isStandalone: IS_CLOUD_STANDALONE,
     openModal,
     exportLocalBackup,
-    syncNow: () => IS_CLOUD_STANDALONE ? syncStandaloneWithDrive({ silent: false }) : window.fetch('./api/cloud/sync', { method: 'POST', body: '{}' }).then(r => r.json()),
+    syncNow: () => IS_CLOUD_STANDALONE ? syncStandaloneWithDrive({ silent: false, probeOnlyIfClean: false }) : window.fetch('./api/cloud/sync', { method: 'POST', body: '{}' }).then(r => r.json()),
     hydrateVisibleImages,
+    peekCachedMediaUrl,
+    resolveMediaUrl,
     fmtTime,
   };
 })();

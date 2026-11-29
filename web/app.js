@@ -1873,14 +1873,24 @@ window.JingJiApp = (() => {
 
       const imgCell = e.target.closest('.memo-img-cell');
       if (imgCell) {
-        const allImgs = [...card.querySelectorAll('.memo-img-cell img')].map(im => im.getAttribute('src') || im.src);
+        const allImgs = [...card.querySelectorAll('.memo-img-cell img')].map(im =>
+          (im.dataset.asset && im.dataset.hydrated !== '1')
+            ? `./api/media/${im.dataset.asset}`
+            : (im.getAttribute('src') || im.src)
+        );
         const idx = Number(imgCell.dataset.imgIdx) || 0;
         openLightbox(allImgs, idx);
         return;
       }
 
       const zoomImg = e.target.closest('img.jj-zoomable, img.jj-inline-img');
-      if (zoomImg) { openLightbox([zoomImg.getAttribute('src') || zoomImg.src], 0); return; }
+      if (zoomImg) {
+        const zSrc = (zoomImg.dataset.asset && zoomImg.dataset.hydrated !== '1')
+          ? `./api/media/${zoomImg.dataset.asset}`
+          : (zoomImg.getAttribute('src') || zoomImg.src);
+        openLightbox([zSrc], 0);
+        return;
+      }
 
       const relActEl = e.target.closest('[data-rel-act]');
       if (relActEl) {
@@ -1980,12 +1990,47 @@ window.JingJiApp = (() => {
           okText: '确认删除',
         });
         if (!ok) return;
-        const d = await api(`./api/note/${encodeURIComponent(n.id)}/trash`, { method: 'POST', body: '{}' });
+        const deletedId = n.id;
+        const parentList = card.parentElement;
+        const nextSibling = card.nextElementSibling;
+        const d = await api(`./api/note/${encodeURIComponent(deletedId)}/trash`, { method: 'POST', body: '{}' });
         replaceNoteInState(d.note);
         card.remove();
         renderSidebar();
         renderStreamHeader();
         if (!$('memoStreamList').querySelector('.memo-card')) renderStreamList({ resetScroll: false });
+
+        window.JingJiToast?.show?.('已移入废纸篓', 4500, {
+          actionText: '撤销',
+          onAction: async () => {
+            try {
+              const r = await api(`./api/note/${encodeURIComponent(deletedId)}/restore`, { method: 'POST', body: '{}' });
+              replaceNoteInState(r.note);
+              sortNotesInMemory();
+              renderSidebar();
+              renderStreamHeader();
+              if (state.nav === 'trash' && !state.filterTag) {
+                renderStreamList({ resetScroll: false });
+              } else if (parentList && parentList.id === 'memoStreamList' && parentList.querySelector('.memo-card')) {
+                const restoredCard = buildSingleStreamCard(r.note, state.searchQuery.trim());
+                if (nextSibling && nextSibling.parentElement === parentList) {
+                  parentList.insertBefore(restoredCard, nextSibling);
+                } else {
+                  parentList.prepend(restoredCard);
+                }
+                syncCardCollapseDOM(restoredCard);
+                restoredCard.classList.add('is-flash-target');
+                setTimeout(() => restoredCard.classList.remove('is-flash-target'), 2000);
+                setTimeout(() => window.JingJiCloud?.hydrateVisibleImages?.(), 40);
+              } else {
+                renderStreamList({ resetScroll: false });
+              }
+              window.JingJiToast?.show?.('✓ 已原地恢复笔记', 1800);
+            } catch (err) {
+              alert('撤销删除失败：' + (err.message || err));
+            }
+          },
+        });
       } else if (act === 'restore') {
         const d = await api(`./api/note/${encodeURIComponent(n.id)}/restore`, { method: 'POST', body: '{}' });
         replaceNoteInState(d.note);
@@ -2115,6 +2160,8 @@ window.JingJiApp = (() => {
     }
   }
 
+  let lightboxLoadSeq = 0;
+
   function renderLightboxView() {
     const lb = $('imgLightbox');
     const imgEl = $('imgLightboxTarget');
@@ -2123,6 +2170,7 @@ window.JingJiApp = (() => {
     if (!list.length) { lb.hidden = true; return; }
     const idx = ((lightboxState.index % list.length) + list.length) % list.length;
     lightboxState.index = idx;
+    const reqSeq = ++lightboxLoadSeq;
 
     imgEl.onload = () => {
       if (imgEl.naturalHeight > imgEl.naturalWidth * 2.2 && !lightboxState._manualZoom) {
@@ -2130,21 +2178,46 @@ window.JingJiApp = (() => {
         syncLightboxZoomUI();
       }
     };
-    const curSrc = list[idx];
-    imgEl.src = curSrc;
+    const origSrc = String(list[idx] || '');
+    const mName = origSrc.match(/\/api\/media\/([^/?#]+)$/);
+    const cachedBlobUrl = window.JingJiCloud?.peekCachedMediaUrl?.(origSrc) || '';
+    const effectiveSrc = cachedBlobUrl || origSrc;
+    if (cachedBlobUrl) list[idx] = cachedBlobUrl;
+
     const dlBtn = $('btnLightboxDownload');
     if (dlBtn) {
-      dlBtn.href = curSrc;
-      const mName = String(curSrc || '').match(/\/api\/media\/([^/?#]+)$/);
+      dlBtn.href = effectiveSrc;
       dlBtn.download = mName ? `无念-${mName[1]}` : `无念原图-${Date.now().toString().slice(-6)}.png`;
     }
     const cpBtn = $('btnLightboxCopy');
     if (cpBtn) cpBtn.textContent = '复制图片';
-    $('lightboxCounter').textContent = list.length > 1 ? `${idx + 1} / ${list.length}` : '原图';
+    const counterText = list.length > 1 ? `${idx + 1} / ${list.length}` : '原图';
     $('btnLightboxPrev').hidden = list.length <= 1;
     $('btnLightboxNext').hidden = list.length <= 1;
     syncLightboxZoomUI();
     $('lightboxStage').scrollTop = 0;
+
+    if (window.JingJiCloud?.isStandalone && !cachedBlobUrl && /\/api\/media\//i.test(origSrc) && window.JingJiCloud.resolveMediaUrl) {
+      imgEl.removeAttribute('src');
+      $('lightboxCounter').textContent = `${counterText} · 加载原图中…`;
+      window.JingJiCloud.resolveMediaUrl(origSrc).then(resolved => {
+        if (reqSeq !== lightboxLoadSeq || lb.hidden) return;
+        list[idx] = resolved;
+        imgEl.src = resolved;
+        if (dlBtn) dlBtn.href = resolved;
+        $('lightboxCounter').textContent = counterText;
+      });
+    } else {
+      imgEl.src = effectiveSrc;
+      $('lightboxCounter').textContent = counterText;
+    }
+
+    if (window.JingJiCloud?.isStandalone && list.length > 1 && window.JingJiCloud.resolveMediaUrl) {
+      const nextRaw = list[(idx + 1) % list.length];
+      if (/\/api\/media\//i.test(String(nextRaw || ''))) {
+        window.JingJiCloud.resolveMediaUrl(nextRaw).catch(() => {});
+      }
+    }
   }
 
   function syncLightboxZoomUI() {

@@ -1373,11 +1373,20 @@ html.is-kb-open .back-top-fab { display: none !important; }
 }
 .jj-toast {
   position: fixed; left: 50%; bottom: 82px; transform: translateX(-50%) translateY(12px);
-  background: rgba(22, 32, 36, 0.92); color: #f4f8f8; padding: 0.48em 1.15em; border-radius: 99px;
+  background: rgba(22, 32, 36, 0.93); color: #f4f8f8; padding: 0.48em 1.15em; border-radius: 99px;
   font-size: 0.86em; letter-spacing: 0.03em; z-index: 200; opacity: 0; pointer-events: none;
+  display: inline-flex; align-items: center; gap: 0.65em;
   transition: opacity 0.22s, transform 0.22s; white-space: nowrap;
 }
 .jj-toast.is-show { opacity: 1; transform: translateX(-50%) translateY(0); }
+.jj-toast.is-show.has-action { pointer-events: auto; padding-right: 0.72em; box-shadow: 0 8px 24px rgba(10, 20, 24, 0.25); }
+.jj-toast-act {
+  color: #8fd2d8; font-weight: 600; font-size: 0.96em;
+  padding: 0.16em 0.58em; border-radius: 99px;
+  background: rgba(143, 210, 216, 0.15);
+  transition: background 0.16s, color 0.16s;
+}
+.jj-toast-act:hover { background: rgba(143, 210, 216, 0.28); color: #ffffff; }
 
 .mobile-only { display: none; }
 
