@@ -1317,6 +1317,7 @@ window.JingJiApp = (() => {
       return card;
     }
 
+    const dotsSvg = '<svg class="zen-dots-ico" viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r="1.22" fill="currentColor"/><circle cx="8" cy="8" r="1.22" fill="currentColor"/><circle cx="12.5" cy="8" r="1.22" fill="currentColor"/></svg>';
     const editSvg = '<svg class="zen-ico" viewBox="0 0 24 24"><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5Z"/></svg>';
     const shareSvg = '<svg class="zen-ico" viewBox="0 0 24 24"><path d="M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7M16 6l-4-4-4 4M12 2v13"/></svg>';
     const linkSvg = '<svg class="zen-ico" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.07 0l2.83-2.83a5 5 0 0 0-7.07-7.07L10.5 5.4"/><path d="M14 11a5 5 0 0 0-7.07 0L4.1 13.83a5 5 0 0 0 7.07 7.07L13.5 18.6"/></svg>';
@@ -1329,7 +1330,7 @@ window.JingJiApp = (() => {
       : `<button type="button" class="memo-op-btn" data-act="pin">${n.pinned ? '取消置顶' : '置顶'}</button>
          <button type="button" class="memo-op-btn" data-act="copy">复制</button>
          <button type="button" class="memo-op-btn danger-hover" data-act="trash">删除</button>
-         <button type="button" class="memo-op-btn memo-more-trigger" data-act="toggle-more" title="更多操作" aria-label="更多">···</button>
+         <button type="button" class="memo-op-btn memo-more-trigger" data-act="toggle-more" title="更多操作" aria-label="更多">${dotsSvg}</button>
          <div class="memo-more-menu" hidden>
            <button type="button" class="memo-menu-item" data-act="edit">${editSvg}<span>编辑</span></button>
            <button type="button" class="memo-menu-item" data-act="share-card">${shareSvg}<span>分享</span></button>

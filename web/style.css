@@ -563,24 +563,27 @@ html[data-theme="black"] .btn:not(.ghost) { color: #0e1416; }
 .memo-op-btn:hover, .memo-op-btn.is-open { background: color-mix(in srgb, var(--fg) 5.5%, transparent); color: var(--fg); }
 .memo-op-btn.danger-hover:hover { background: rgba(194, 75, 70, 0.09); color: #c24b46; }
 .memo-more-trigger {
-  width: 28px; height: 24px; padding: 0; letter-spacing: 1px; font-weight: 700;
+  width: 22px; height: 22px; padding: 0; border-radius: 5px; flex-shrink: 0;
+}
+.memo-more-trigger .zen-dots-ico {
+  width: 13px; height: 13px; display: block;
 }
 
-/* 右上角「···」扩展弹出菜单（包含：分享图标、相关笔记、删除） */
+/* 右上角「···」扩展弹出菜单（PC 端紧凑秀气，手机端保持舒适触控） */
 .memo-more-menu {
-  position: absolute; right: 0; top: calc(100% + 5px); z-index: 45;
-  min-width: 138px; padding: 5px;
+  position: absolute; right: 0; top: calc(100% + 4px); z-index: 45;
+  min-width: 104px; width: max-content; padding: 4px;
   background: var(--card); border: 1px solid var(--line);
-  border-radius: 11px; box-shadow: 0 10px 28px rgba(16, 30, 34, 0.13);
-  display: flex; flex-direction: column; gap: 2px;
+  border-radius: 9px; box-shadow: 0 8px 24px rgba(16, 30, 34, 0.12);
+  display: flex; flex-direction: column; gap: 1px;
 }
 .memo-menu-item {
-  display: flex; align-items: center; gap: 0.6em;
-  width: 100%; padding: 0.46em 0.72em; border-radius: 7px;
-  font-size: 0.94em; color: var(--fg); text-align: left; white-space: nowrap;
+  display: flex; align-items: center; gap: 7px;
+  width: 100%; padding: 5px 9px; border-radius: 6px;
+  font-size: 13px; line-height: 1.35; color: var(--fg); text-align: left; white-space: nowrap;
   transition: background var(--dur), color var(--dur);
 }
-.memo-menu-item .zen-ico { width: 1.05em; height: 1.05em; color: var(--muted); transition: color var(--dur); }
+.memo-menu-item .zen-ico { width: 13.5px; height: 13.5px; color: var(--muted); transition: color var(--dur); }
 .memo-menu-item:hover { background: var(--accent-soft); color: var(--accent); }
 .memo-menu-item:hover .zen-ico { color: var(--accent); }
 .memo-menu-item.is-danger:hover { background: rgba(194, 75, 70, 0.1); color: #c24b46; }
@@ -1362,6 +1365,11 @@ mark.rel-kw-hit {
   .composer-card { padding: 0.78em 0.95em 0.7em; margin-bottom: 1.15em; }
   .memo-card { padding: 1.05em 1.1em 1.1em; }
   .memo-ops { opacity: 0.85; }
+  .memo-more-trigger { width: 28px; height: 26px; border-radius: 6px; }
+  .memo-more-trigger .zen-dots-ico { width: 15px; height: 15px; }
+  .memo-more-menu { min-width: 122px; padding: 5px; border-radius: 11px; }
+  .memo-menu-item { padding: 8px 11px; gap: 8px; font-size: 14.5px; border-radius: 7px; }
+  .memo-menu-item .zen-ico { width: 15px; height: 15px; }
   .jje-tbtn { min-height: 34px; padding: 0.3em 0.52em; }
 
   /* 保持原有上输入区、下图标栏布局；弹出软键盘时自动收敛输入区最大高度，使底部工具栏始终悬于 iOS 配件栏上方 */
