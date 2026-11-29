@@ -160,9 +160,13 @@ window.JingJiCloud = (() => {
   }
 
   async function gunzipJson(arrayBuffer) {
-    const stream = new Blob([arrayBuffer]).stream().pipeThrough(new DecompressionStream('gzip'));
-    const txt = await new Response(stream).text();
-    return JSON.parse(txt);
+    try {
+      const stream = new Blob([arrayBuffer]).stream().pipeThrough(new DecompressionStream('gzip'));
+      const txt = await new Response(stream).text();
+      return JSON.parse(txt);
+    } catch (e) {
+      throw new Error('云端压缩笔记包校验失败，已保护本地数据，请稍后重试');
+    }
   }
 
   function extractInlineTags(mdText) {
@@ -643,6 +647,9 @@ window.JingJiCloud = (() => {
             const gzBuf = await driveDownloadArrayBuffer(packFid);
             const unpacked = await gunzipJson(gzBuf);
             freshPackNotes = unpacked.notes || unpacked || {};
+            if (Number(packMeta.count || 0) > 0 && Object.keys(freshPackNotes).length === 0) {
+              throw new Error('云端基线分包返回空数据，已中止覆盖以保护本地笔记');
+            }
           }
         }
 
@@ -657,10 +664,14 @@ window.JingJiCloud = (() => {
         const localNotesNow = (await idbGetAll('notes')).filter(x => !x.isSeed);
         const lNoteMap = new Map(localNotesNow.map(n => [n.id, n]));
 
-        // 安全熔断检查
-        const newlyKilled = Object.keys(rTombs).filter(nid => lNoteMap.has(nid) && !runtime.tombstones[nid]);
-        if (lNoteMap.size >= 20 && newlyKilled.length > lNoteMap.size * 0.4) {
-          throw new Error(`安全熔断：拦截到异常大面积删除请求 (${newlyKilled.length}/${lNoteMap.size})，已保护手机本地笔记`);
+        // 安全熔断检查（仅针对当前活跃笔记，允许废纸篓正常一键清空同步）
+        const activeLocalCnt = localNotesNow.reduce((acc, n) => acc + (n.trashed ? 0 : 1), 0);
+        const newlyKilled = Object.keys(rTombs).filter(nid => {
+          const ln = lNoteMap.get(nid);
+          return ln && !ln.trashed && !runtime.tombstones[nid];
+        });
+        if (activeLocalCnt >= 20 && newlyKilled.length > activeLocalCnt * 0.4) {
+          throw new Error(`安全熔断：拦截到异常大面积删除请求 (${newlyKilled.length}/${activeLocalCnt})，已保护手机本地笔记`);
         }
         runtime.tombstones = mergedTombs;
 
@@ -1384,11 +1395,23 @@ window.JingJiCloud = (() => {
       };
     }
 
+    const copySafe = async txt => {
+      if (navigator.clipboard?.writeText) {
+        try { await navigator.clipboard.writeText(txt); return; } catch { }
+      }
+      const ta = document.createElement('textarea');
+      ta.value = txt;
+      ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0';
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand('copy'); } finally { ta.remove(); }
+    };
+
     const btnCopyUrl = body.querySelector('#btnCopyPwaUrl');
-    if (btnCopyUrl) btnCopyUrl.onclick = async () => { await navigator.clipboard.writeText(st.pwaUrl); setMsg('✓ 手机端网址已复制'); };
+    if (btnCopyUrl) btnCopyUrl.onclick = async () => { await copySafe(st.pwaUrl); setMsg('✓ 手机端网址已复制'); };
 
     const btnCopyPair = body.querySelector('#btnCopyPairCode');
-    if (btnCopyPair) btnCopyPair.onclick = async () => { await navigator.clipboard.writeText(pairCode); setMsg('✓ 配对码已复制'); };
+    if (btnCopyPair) btnCopyPair.onclick = async () => { await copySafe(pairCode); setMsg('✓ 配对码已复制'); };
 
     const btnPub = body.querySelector('#btnPublishPwa');
     if (btnPub) {

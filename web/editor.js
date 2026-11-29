@@ -84,7 +84,7 @@ window.JingJiMarkdown = (() => {
 
     if (opts.interactiveTags) {
       s = s.replace(
-        /(^|[\s，。；：！？、（）()\[\]])#([^\s#，。；：！？、（）()\[\]&<>`"'.,;!?]{1,48})/g,
+        /(^|[\s，。；：！？、（）()\[\]])#([^\s\x01\x02#，。；：！？、（）()\[\]&<>`"'.,;!?]{1,48})/g,
         (full, pre, tag) => {
           if (/^[0-9a-fA-F]{3}$|^[0-9a-fA-F]{6}$/.test(tag) && !/^\d+$/.test(tag)) return full;
           const cleanTag = tag.replace(/^\/+|\/+$/g, '');
@@ -95,7 +95,7 @@ window.JingJiMarkdown = (() => {
     }
 
     if (opts.autoLinkUrls) {
-      s = s.replace(/(^|[\s(])((https?:\/\/)[^\s<)>"'，。；：！？、）》」』】]+)/g, '$1<a href="$2" target="_blank" rel="noopener noreferrer">$2</a>');
+      s = s.replace(/(^|[\s(])((https?:\/\/)[^\s\x01\x02<)>"'，。；：！？、）》」』】]+)/g, '$1<a href="$2" target="_blank" rel="noopener noreferrer">$2</a>');
     }
 
     if (opts.highlightQuery) {
@@ -333,7 +333,7 @@ window.JingJiMarkdown = (() => {
     if (tag === 'em' || tag === 'i') return `*${inner}*`;
     if (tag === 'del' || tag === 's' || tag === 'strike') return `~~${inner}~~`;
     if (tag === 'mark') return node.classList.contains('jj-search-hit') ? inner : `==${inner}==`;
-    if (tag === 'code') return `\`${node.textContent}\``;
+    if (tag === 'code') return `\`${node.textContent.replace(/\r?\n+/g, ' ')}\``;
     if (tag === 'a') {
       const href = safeUrl(node.getAttribute('href') || '');
       return href ? `[${inner}](${href})` : inner;
@@ -1331,9 +1331,13 @@ window.JingJiEditor = class JingJiEditor {
 
   async _handleImageFile(rawFile) {
     if (!this.onUploadImage) return;
-    const file = await this._compressIfHugePhoto(rawFile);
-    const res = await this.onUploadImage(file);
-    if (res && res.url) this.insertImage(res.url, '');
+    try {
+      const file = await this._compressIfHugePhoto(rawFile);
+      const res = await this.onUploadImage(file);
+      if (res && res.url) this.insertImage(res.url, '');
+    } catch (err) {
+      window.JingJiToast?.show?.('图片上传失败：' + (err.message || err), 3200);
+    }
   }
 
   insertImage(url, alt = '') {

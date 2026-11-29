@@ -77,6 +77,27 @@ window.JingJiApp = (() => {
   const $ = id => document.getElementById(id);
   const esc = s => window.JingJiMarkdown.escHtml(s);
 
+  async function copyTextSafe(text) {
+    const str = String(text ?? '');
+    if (navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(str);
+        return true;
+      } catch { }
+    }
+    const ta = document.createElement('textarea');
+    ta.value = str;
+    ta.setAttribute('readonly', '');
+    ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0';
+    document.body.appendChild(ta);
+    ta.select();
+    try {
+      return document.execCommand('copy');
+    } finally {
+      ta.remove();
+    }
+  }
+
   function askConfirm({ title = '确认删除此条笔记？', desc = '删除后将移入废纸篓（30天内仍可恢复）。', okText = '确认删除' } = {}) {
     return new Promise(resolve => {
       $('confirmTitle').textContent = title;
@@ -471,7 +492,7 @@ window.JingJiApp = (() => {
   async function copyNoteLink(n) {
     const label = getNoteLinkLabel(n.id);
     const mdLink = `[${label}](#note/${n.id})`;
-    await navigator.clipboard.writeText(mdLink);
+    await copyTextSafe(mdLink);
     window.JingJiToast?.show?.('✓ 已复制笔记链接，粘贴至任意笔记即可单击跳回', 2600);
   }
 
@@ -600,7 +621,7 @@ window.JingJiApp = (() => {
         if (!snap) return;
 
         if (btn.dataset.histAct === 'copy') {
-          await navigator.clipboard.writeText(snap.content || '');
+          await copyTextSafe(snap.content || '');
           btn.textContent = '已复制';
           setTimeout(() => { btn.textContent = '复制'; }, 1000);
         } else if (btn.dataset.histAct === 'restore') {
@@ -1513,7 +1534,7 @@ window.JingJiApp = (() => {
       const copyCodeBtn = e.target.closest('button.jj-copy-code');
       if (copyCodeBtn) {
         const codeTxt = copyCodeBtn.closest('.jj-code-wrap')?.querySelector('code')?.textContent || '';
-        await navigator.clipboard.writeText(codeTxt);
+        await copyTextSafe(codeTxt);
         copyCodeBtn.textContent = '已复制';
         setTimeout(() => { copyCodeBtn.textContent = '复制代码'; }, 1200);
         return;
@@ -1527,7 +1548,7 @@ window.JingJiApp = (() => {
         try {
           const txt = await ocrImageAsset(ocrBtn.dataset.asset);
           if (txt) {
-            await navigator.clipboard.writeText(txt);
+            await copyTextSafe(txt);
             window.JingJiToast?.show?.('已提取图中文字并复制');
             ocrBtn.textContent = '已复制';
           } else {
@@ -1647,12 +1668,14 @@ window.JingJiApp = (() => {
         });
         replaceNoteInState(d.note);
         sortNotesInMemory();
-        renderAll();
+        renderSidebar();
+        renderStreamHeader();
+        renderStreamList({ resetScroll: false });
       } else if (act === 'edit') {
         state.editingMemoId = n.id;
         renderStreamList({ resetScroll: false });
       } else if (act === 'copy') {
-        await navigator.clipboard.writeText((n.title ? `${n.title}\n\n` : '') + (n.content || ''));
+        await copyTextSafe((n.title ? `${n.title}\n\n` : '') + (n.content || ''));
         actEl.textContent = '已复制';
         setTimeout(() => { actEl.textContent = '复制'; }, 1000);
       } else if (act === 'trash') {
@@ -1667,12 +1690,14 @@ window.JingJiApp = (() => {
         card.remove();
         renderSidebar();
         renderStreamHeader();
+        if (!$('memoStreamList').querySelector('.memo-card')) renderStreamList({ resetScroll: false });
       } else if (act === 'restore') {
         const d = await api(`./api/note/${encodeURIComponent(n.id)}/restore`, { method: 'POST', body: '{}' });
         replaceNoteInState(d.note);
         card.remove();
         renderSidebar();
         renderStreamHeader();
+        if (!$('memoStreamList').querySelector('.memo-card')) renderStreamList({ resetScroll: false });
       } else if (act === 'purge') {
         const ok = await askConfirm({
           title: '确认彻底抹除？',
@@ -1685,6 +1710,7 @@ window.JingJiApp = (() => {
         card.remove();
         renderSidebar();
         renderStreamHeader();
+        if (!$('memoStreamList').querySelector('.memo-card')) renderStreamList({ resetScroll: false });
       }
     });
 
