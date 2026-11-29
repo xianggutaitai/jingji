@@ -100,11 +100,14 @@ window.JingJiMarkdown = (() => {
     }
 
     if (opts.highlightQuery) {
-      const q = String(opts.highlightQuery).trim();
-      if (q) {
-        const escapedQ = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        const re = new RegExp(`(${escapedQ})`, 'gi');
-        s = s.split(/(<[^>]+>)/g).map(part => part.startsWith('<') ? part : part.replace(re, '<mark class="jj-search-hit">$1</mark>')).join('');
+      const rawTerms = String(opts.highlightQuery).trim().split(/\s+/).filter(Boolean);
+      if (rawTerms.length) {
+        const sortedTerms = [...new Set(rawTerms)].sort((a, b) => b.length - a.length);
+        const pattern = sortedTerms.map(t => escHtml(t).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+        if (pattern) {
+          const re = new RegExp(`(${pattern})`, 'gi');
+          s = s.split(/(<[^>]+>)/g).map(part => part.startsWith('<') ? part : part.replace(re, '<mark class="jj-search-hit">$1</mark>')).join('');
+        }
       }
     }
 
@@ -1501,6 +1504,11 @@ window.JingJiEditor = class JingJiEditor {
     this._refreshEmptyState();
     this._suppressChange = false;
     if (!silent) this.onChange(this._markdownCache);
+  }
+
+  setPlaceholder(text) {
+    this.placeholder = String(text || '开始输入…');
+    if (this.richEl) this.richEl.setAttribute('data-placeholder', this.placeholder);
   }
 
   clear() { this.setMarkdown('', { silent: true }); }

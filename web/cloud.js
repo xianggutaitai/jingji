@@ -1119,6 +1119,54 @@ window.JingJiCloud = (() => {
       return jsonResp({ ok: true, oldTag, newTag, updatedCount: updatedNotes.length, updatedNotes });
     }
 
+    if (path === '/api/tags/remove' && method === 'POST') {
+      const { tag: rawTag } = await bodyObj();
+      const targetTag = String(rawTag || '').trim().replace(/^#+/, '').replace(/^\/+|\/+$/g, '').replace(/\s+/g, ' ');
+      if (!targetTag) return jsonResp({ ok: false, error: '标签名称不能为空' }, 400);
+
+      const escReg = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const stripRe = new RegExp(`(?:^|(?<=[\\s，。；：！？、（）()\\[\\]>*]))#${escReg(targetTag)}(?:/[^\\s#，。；：！？、（）()\\[\\]<>\\\`"'.,;!?]+)?(?=[/\\s#，。；：！？、（）()\\[\\]<>\\\`"'.,;!?]|$)`, 'g');
+      const stripFromMd = txt => {
+        const joined = String(txt || '').split(/(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]+`)/g)
+          .map((seg, i) => (i % 2 === 0 ? seg.replace(stripRe, '') : seg)).join('');
+        let inFence = false;
+        return joined.split('\n').map(ln => {
+          if (/^\s*(?:```|~~~)/.test(ln)) { inFence = !inFence; return ln; }
+          return inFence ? ln : ln.replace(/[ \t]{2,}/g, ' ').trim();
+        }).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+      };
+
+      const allNotes = await idbGetAll('notes');
+      const prefix = targetTag + '/';
+      const now = Date.now();
+      const batchPut = [];
+      const updatedNotes = [];
+
+      for (const prev of allNotes) {
+        if (!prev || !Array.isArray(prev.tags)) continue;
+        if (!prev.tags.some(t => t === targetTag || t.startsWith(prefix))) continue;
+
+        const note = { ...prev };
+        const kept = note.tags.filter(t => t !== targetTag && !t.startsWith(prefix));
+        const stripped = stripFromMd(note.content || '');
+        note.content = (!stripped && (note.content || '').trim()) ? targetTag : stripped;
+        note.tags = [...new Set([...kept, ...extractInlineTags(note.content)].filter(Boolean))];
+        note.mt = now;
+        note.hash = await computeNoteHash(note);
+        note.excerpt = makeExcerpt(note.content);
+        note.assets = extractAssets(note.content);
+        note.charCount = note.content.length;
+        batchPut.push([note.id, note]);
+        updatedNotes.push(note);
+      }
+
+      if (batchPut.length) {
+        await idbBulkPut('notes', batchPut, []);
+        scheduleStandaloneSync(1800);
+      }
+      return jsonResp({ ok: true, removedTag: targetTag, updatedCount: updatedNotes.length, updatedNotes });
+    }
+
     if (path === '/api/trash/empty' && method === 'POST') {
       const allNotes = await idbGetAll('notes');
       const trashedIds = allNotes.filter(n => n && n.trashed && n.id).map(n => n.id);
@@ -1373,8 +1421,10 @@ window.JingJiCloud = (() => {
           <div style="display:flex;gap:.6em;margin-top:1em;flex-wrap:wrap">
             <button type="button" class="btn" id="btnPcSyncNow">${st.syncing ? '正在同步…' : '↻ 立即双向同步'}</button>
             <button type="button" class="btn ghost" id="btnPcBackupNow">🛡 生成本地安全快照</button>
+            <button type="button" class="btn ghost" id="btnToggleSnapList">查看本地快照记录 ▾</button>
             <button type="button" class="btn ghost" id="btnPcDisconnect">断开账号</button>
           </div>
+          <div id="pcSnapListBox" class="snap-list-box" hidden></div>
         ` : `
           <p class="muted" style="margin:.8em 0;line-height:1.7">
             采用零服务器 Google Drive 冷热分包架构，在云盘建立全新独立的 <b>「静记同步库」</b>，与静读书库完全隔离。
@@ -1382,7 +1432,10 @@ window.JingJiCloud = (() => {
           <div style="display:flex;gap:.6em;flex-wrap:wrap">
             ${st.canImportJingdu ? `<button type="button" class="btn" id="btnImportJingdu">⚡ 一键复用本机「静读」云盘授权</button>` : ''}
             ${st.configured ? `<button type="button" class="btn ghost" id="btnStartOAuth">重新浏览器授权连接</button>` : ''}
+            <button type="button" class="btn ghost" id="btnPcBackupNow">🛡 生成本地安全快照</button>
+            <button type="button" class="btn ghost" id="btnToggleSnapList">查看本地快照记录 ▾</button>
           </div>
+          <div id="pcSnapListBox" class="snap-list-box" hidden></div>
         `}
       </div>
 
@@ -1441,12 +1494,80 @@ window.JingJiCloud = (() => {
       };
     }
 
+    const snapBox = body.querySelector('#pcSnapListBox');
+    const btnToggleSnaps = body.querySelector('#btnToggleSnapList');
+
+    const loadAndRenderSnapshots = async () => {
+      if (!snapBox) return;
+      snapBox.innerHTML = '<div class="muted" style="padding:.4em 0">正在读取本地快照列表…</div>';
+      try {
+        const sr = await window.fetch('./api/backups');
+        const sd = await sr.json();
+        const items = sd.items || [];
+        if (!items.length) {
+          snapBox.innerHTML = '<div class="muted" style="padding:.4em 0">暂无本地快照记录，点击上方「生成本地安全快照」即可创建。</div>';
+          return;
+        }
+        snapBox.innerHTML = items.map(it => {
+          const sizeStr = it.sizeKB >= 1024 ? `${(it.sizeKB / 1024).toFixed(2)} MB` : `${it.sizeKB} KB`;
+          return `
+            <div class="snap-item-row">
+              <div class="snap-item-meta">
+                <span class="snap-item-name">${escHtml(fmtTime(it.createdAt))} · ${Number(it.activeCount || 0)} 条活跃笔记</span>
+                <span class="snap-item-sub">${escHtml(it.filename)} · ${escHtml(sizeStr)}</span>
+              </div>
+              <button type="button" class="btn ghost tiny" data-restore-snap="${escHtml(it.filename)}">回档恢复</button>
+            </div>
+          `;
+        }).join('');
+
+        snapBox.querySelectorAll('[data-restore-snap]').forEach(rBtn => {
+          rBtn.onclick = async () => {
+            const fname = rBtn.getAttribute('data-restore-snap');
+            if (!confirm(`确认将本地笔记库回档至快照「${fname}」吗？\n\n（安全保护：回档前系统会自动先为当前状态生成一份防悔快照）`)) return;
+            rBtn.disabled = true;
+            rBtn.textContent = '回档中…';
+            try {
+              const rr = await window.fetch('./api/backups/restore', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ filename: fname }),
+              });
+              const rd = await rr.json();
+              if (!rd.ok) throw new Error(rd.error || '回档失败');
+              await window.JingJiApp?.reloadDataSilently?.();
+              await loadAndRenderSnapshots();
+              window.JingJiToast?.show?.(`✓ 已成功回档（共恢复 ${rd.restoredNotes} 条活跃笔记）`, 3200);
+            } catch (err) {
+              alert('快照回档失败：' + (err.message || err));
+              rBtn.disabled = false;
+              rBtn.textContent = '回档恢复';
+            }
+          };
+        });
+      } catch (e) {
+        snapBox.innerHTML = `<div class="cloud-err">读取快照列表失败：${escHtml(e.message || e)}</div>`;
+      }
+    };
+
+    if (btnToggleSnaps && snapBox) {
+      btnToggleSnaps.onclick = async () => {
+        const willShow = snapBox.hidden;
+        snapBox.hidden = !willShow;
+        btnToggleSnaps.textContent = willShow ? '收起本地快照记录 ▴' : '查看本地快照记录 ▾';
+        if (willShow) await loadAndRenderSnapshots();
+      };
+    }
+
     const btnBak = body.querySelector('#btnPcBackupNow');
     if (btnBak) {
       btnBak.onclick = async () => {
         const resp = await window.fetch('./api/backup-now', { method: 'POST', body: '{}' });
         const d = await resp.json();
-        if (d.ok) setMsg(`✓ 已在本地「备份/」目录生成加密防缩水快照（共保留 ${d.backupCount} 份）`);
+        if (d.ok) {
+          setMsg(`✓ 已在本地「备份/」目录生成防缩水快照（共保留 ${d.backupCount} 份）`);
+          if (snapBox && !snapBox.hidden) await loadAndRenderSnapshots();
+        }
       };
     }
 

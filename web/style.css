@@ -890,6 +890,17 @@ mark.jj-search-hit { background: rgba(235, 196, 92, 0.48); border-radius: 3px; }
 .cloud-pair-row .inp { flex: 1; min-width: 150px; }
 .cloud-msg { margin-top: 0.6em; font-size: 0.86em; color: var(--accent); }
 .cloud-err { margin-top: 0.65em; font-size: 0.86em; color: #c24b46; }
+.snap-list-box {
+  margin-top: 0.75em; border-top: 1px dashed var(--line); padding-top: 0.65em;
+  display: flex; flex-direction: column; gap: 0.42em; max-height: 220px; overflow-y: auto;
+}
+.snap-item-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 0.6em;
+  padding: 0.44em 0.65em; border-radius: 9px; background: var(--bg-sub); font-size: 0.84em;
+}
+.snap-item-meta { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.snap-item-name { font-weight: 500; color: var(--fg); font-variant-numeric: tabular-nums; }
+.snap-item-sub { font-size: 0.88em; color: var(--muted); }
 
 /* ══════════════ 沉浸式画廊级分享卡片预览台 ══════════════ */
 .sc-studio-backdrop {
@@ -1314,9 +1325,11 @@ html.is-kb-open .back-top-fab { display: none !important; }
   color: #f2f5f6; flex-shrink: 0; z-index: 4;
 }
 .lightbox-counter { font-size: 14px; color: rgba(255,255,255,.8); font-variant-numeric: tabular-nums; }
+.lightbox-tools-right { display: flex; gap: 7px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
 .lightbox-tool-btn {
   height: 34px; padding: 0 13px; border-radius: 99px;
   background: rgba(255,255,255,.14); color: #fff; font-size: 13px;
+  display: inline-flex; align-items: center; justify-content: center; white-space: nowrap;
 }
 .lightbox-tool-btn:hover, .lightbox-close:hover, .lightbox-nav:hover { background: rgba(255,255,255,.26); }
 .lightbox-close {
@@ -1463,6 +1476,9 @@ html.is-kb-open .back-top-fab { display: none !important; }
   .jj-figure, .jj-inline-img { width: 96px; height: 96px; }
   .jj-fig-bar { opacity: 0.92; }
   .lightbox-stage { padding: 8px 12px 24px; }
+  .lightbox-topbar { padding-inline: 12px; gap: 6px; }
+  .lightbox-tools-right { gap: 5px; }
+  .lightbox-tool-btn { height: 31px; padding: 0 10px; font-size: 12px; }
   .lightbox-nav { width: 38px; height: 38px; font-size: 22px; }
   .lightbox-nav.is-prev { left: 8px; }
   .lightbox-nav.is-next { right: 8px; }

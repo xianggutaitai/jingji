@@ -201,6 +201,38 @@ window.JingJiApp = (() => {
     }
   }
 
+  async function submitTagRemove() {
+    const targetTag = renamingOldTag;
+    if (!targetTag) return;
+    $('tagRenameModal').hidden = true;
+    const ok = await askConfirm({
+      title: `确认移除标签 #${targetTag}？`,
+      desc: '将从关联笔记中剥离此标签（含下属子标签），所有笔记正文与图片均完整保留、绝不删除。',
+      okText: '仅移除标签',
+      cancelText: '取消',
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      const res = await api('./api/tags/remove', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tag: targetTag }),
+      });
+      for (const updated of (res.updatedNotes || [])) {
+        replaceNoteInState(updated);
+      }
+      if (state.filterTag === targetTag || state.filterTag.startsWith(targetTag + '/')) {
+        state.filterTag = '';
+      }
+      state.expandedTagRoots.delete(targetTag);
+      renderAll();
+      window.JingJiToast?.show?.(`✓ 已从 ${res.updatedCount || 0} 则笔记中移除 #${res.removedTag}（笔记完整保留）`, 2800);
+    } catch (err) {
+      alert('移除标签失败：' + (err.message || err));
+    }
+  }
+
   function closeAllMoreMenus() {
     document.querySelectorAll('#memoStreamList .memo-more-menu:not([hidden])').forEach(m => {
       m.hidden = true;
@@ -1299,6 +1331,7 @@ window.JingJiApp = (() => {
     const isTrash = state.nav === 'trash' && !isTagPage;
 
     $('quickComposerCard').hidden = (isTrash || isReview);
+    quickEditor?.setPlaceholder(isTagPage ? `在 #${state.filterTag} 下随起随记…` : '心有所感，随起随记…');
 
     // 0. 标签页静谧方位文字（纯文字无胶囊、无叉号；轻点可重命名该标签）
     const quietTagEl = $('currentTagQuietLabel');
@@ -1937,14 +1970,31 @@ window.JingJiApp = (() => {
 
   async function submitNewMemo() {
     if (isSubmittingMemo) return;
-    const md = quickEditor.getMarkdown().trim();
-    if (!md) return;
+    const rawMd = quickEditor.getMarkdown().trim();
+    if (!rawMd) return;
+
+    let finalMd = rawMd;
+    const extraTags = [];
+    const activeTag = state.filterTag ? state.filterTag.trim() : '';
+    if (activeTag) {
+      extraTags.push(activeTag);
+      if (!/\s/.test(activeTag)) {
+        const escTag = activeTag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const hasTagRe = new RegExp(`(?:^|[\\s，。；：！？、（）()\\[\\]>*])#${escTag}(?=/|[\\s#，。；：！？、（）()\\[\\]<>\\\`"'.,;!?]|$)`);
+        if (!hasTagRe.test(finalMd)) {
+          finalMd = `#${activeTag} ${finalMd}`;
+        }
+      }
+    }
+
     isSubmittingMemo = true;
     $('btnSubmitMemo').disabled = true;
     try {
+      const payload = { kind: 'memo', content: finalMd };
+      if (extraTags.length) payload.tags = extraTags;
       const d = await api('./api/note', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ kind: 'memo', content: md }),
+        body: JSON.stringify(payload),
       });
       state.notes.unshift(d.note);
       sortNotesInMemory();
@@ -1973,7 +2023,16 @@ window.JingJiApp = (() => {
         syncLightboxZoomUI();
       }
     };
-    imgEl.src = list[idx];
+    const curSrc = list[idx];
+    imgEl.src = curSrc;
+    const dlBtn = $('btnLightboxDownload');
+    if (dlBtn) {
+      dlBtn.href = curSrc;
+      const mName = String(curSrc || '').match(/\/api\/media\/([^/?#]+)$/);
+      dlBtn.download = mName ? `无念-${mName[1]}` : `无念原图-${Date.now().toString().slice(-6)}.png`;
+    }
+    const cpBtn = $('btnLightboxCopy');
+    if (cpBtn) cpBtn.textContent = '复制图片';
     $('lightboxCounter').textContent = list.length > 1 ? `${idx + 1} / ${list.length}` : '原图';
     $('btnLightboxPrev').hidden = list.length <= 1;
     $('btnLightboxNext').hidden = list.length <= 1;
@@ -2076,6 +2135,7 @@ window.JingJiApp = (() => {
       };
     }
     if ($('btnConfirmTagRename')) $('btnConfirmTagRename').onclick = () => submitTagRename();
+    if ($('btnRemoveTagOnly')) $('btnRemoveTagOnly').onclick = () => submitTagRemove();
     if ($('inpRenameNewTag')) {
       $('inpRenameNewTag').addEventListener('keydown', e => {
         if (e.key === 'Enter') { e.preventDefault(); submitTagRename(); }
@@ -2244,6 +2304,28 @@ window.JingJiApp = (() => {
       lightboxState.actualSize = false;
       renderLightboxView();
     };
+    if ($('btnLightboxCopy')) {
+      $('btnLightboxCopy').onclick = async e => {
+        e.stopPropagation();
+        const imgEl = $('imgLightboxTarget');
+        const btn = $('btnLightboxCopy');
+        if (!imgEl || !imgEl.complete || !imgEl.naturalWidth) return;
+        try {
+          const cv = document.createElement('canvas');
+          cv.width = imgEl.naturalWidth;
+          cv.height = imgEl.naturalHeight;
+          cv.getContext('2d').drawImage(imgEl, 0, 0);
+          const pngBlob = await new Promise(res => cv.toBlob(res, 'image/png'));
+          if (!pngBlob || !navigator.clipboard?.write) throw new Error('clipboard unsupported');
+          await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlob })]);
+          btn.textContent = '✓ 已复制';
+          window.JingJiToast?.show?.('✓ 原图已复制，可直接粘贴到微信或文档', 2200);
+          setTimeout(() => { btn.textContent = '复制图片'; }, 1500);
+        } catch {
+          window.JingJiToast?.show?.('当前浏览器暂不支持直接写图片剪贴板，可点击右侧「下载」或长按图片保存', 2800);
+        }
+      };
+    }
     $('btnLightboxZoom').onclick = e => {
       e.stopPropagation();
       lightboxState._manualZoom = true;

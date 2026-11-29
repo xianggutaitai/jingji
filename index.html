@@ -14,7 +14,7 @@
   <link rel="apple-touch-icon" sizes="180x180" href="./web/icon-180.png?v=wn2"/>
   <link rel="icon" type="image/png" sizes="180x180" href="./web/icon-180.png?v=wn2"/>
   <link rel="manifest" href="./manifest.json"/>
-  <link rel="stylesheet" href="./web/style.css?v=11c6a4998d"/>
+  <link rel="stylesheet" href="./web/style.css?v=221763bcf7"/>
 </head>
 <body>
   <div id="offlineBanner" class="offline-banner" hidden>
@@ -358,9 +358,12 @@
           若改为已有标签名，相关笔记及子标签将自动无损合并。
         </div>
         <input type="text" id="inpRenameNewTag" class="inp" placeholder="输入新的标签名（无需带 #）" maxlength="48"/>
-        <div style="display:flex;justify-content:flex-end;gap:.55em;margin-top:1.15em">
-          <button type="button" class="btn ghost tiny" data-close="tagRenameModal">取消</button>
-          <button type="button" class="btn tiny" id="btnConfirmTagRename">确认修改</button>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:.5em;margin-top:1.15em">
+          <button type="button" class="zen-subtle-action is-danger-subtle" id="btnRemoveTagOnly" title="从关联笔记中剥离此标签，完整保留所有笔记内容" style="padding:.3em .55em">移除此标签</button>
+          <div style="display:flex;gap:.5em;align-items:center">
+            <button type="button" class="btn ghost tiny" data-close="tagRenameModal">取消</button>
+            <button type="button" class="btn tiny" id="btnConfirmTagRename">确认修改</button>
+          </div>
         </div>
       </div>
     </div>
@@ -384,7 +387,9 @@
   <div id="imgLightbox" class="lightbox" hidden>
     <div class="lightbox-topbar">
       <span id="lightboxCounter" class="lightbox-counter"></span>
-      <div style="display:flex;gap:8px;align-items:center">
+      <div class="lightbox-tools-right">
+        <button type="button" class="lightbox-tool-btn" id="btnLightboxCopy" title="复制高清原图到剪贴板">复制图片</button>
+        <a class="lightbox-tool-btn" id="btnLightboxDownload" download style="text-decoration:none" title="下载保存原图">下载</a>
         <button type="button" class="lightbox-tool-btn" id="btnLightboxZoom" title="切换适应窗口 / 1:1 原尺寸完整查看">1:1 原尺寸</button>
         <button type="button" class="lightbox-close" id="btnCloseLightbox" title="关闭 (Esc)">✕</button>
       </div>
@@ -396,11 +401,11 @@
     <button type="button" class="lightbox-nav is-next" id="btnLightboxNext" title="下一张 (→)" hidden>›</button>
   </div>
 
-  <script src="./web/qr.js?v=11c6a4998d"></script>
-  <script src="./web/cloud.js?v=11c6a4998d"></script>
-  <script src="./web/editor.js?v=11c6a4998d"></script>
-  <script src="./web/share-card.js?v=11c6a4998d"></script>
-  <script src="./web/app.js?v=11c6a4998d"></script>
-  <script src="./web/mobile-ux.js?v=11c6a4998d"></script>
+  <script src="./web/qr.js?v=221763bcf7"></script>
+  <script src="./web/cloud.js?v=221763bcf7"></script>
+  <script src="./web/editor.js?v=221763bcf7"></script>
+  <script src="./web/share-card.js?v=221763bcf7"></script>
+  <script src="./web/app.js?v=221763bcf7"></script>
+  <script src="./web/mobile-ux.js?v=221763bcf7"></script>
 </body>
 </html>
