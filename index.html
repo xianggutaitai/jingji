@@ -13,7 +13,7 @@
   <link rel="apple-touch-icon" sizes="180x180" href="./web/icon-180.png?v=wn2"/>
   <link rel="icon" type="image/png" sizes="180x180" href="./web/icon-180.png?v=wn2"/>
   <link rel="manifest" href="./manifest.json"/>
-  <link rel="stylesheet" href="./web/style.css?v=f061cbbb01"/>
+  <link rel="stylesheet" href="./web/style.css?v=6684d647e0"/>
 </head>
 <body>
   <div id="offlineBanner" class="offline-banner" hidden>
@@ -103,6 +103,38 @@
             <button type="button" class="icon-circle-btn sb-open-trigger" id="btnToggleSidebar" title="展开左侧栏 (Alt+S)" aria-label="展开左侧栏">
               <svg class="zen-ico" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h11"/></svg>
             </button>
+
+            <!-- 标签页 / 笔记列表左上角 4 种排序菜单 -->
+            <div class="zen-sort-wrap" id="sortMenuWrap" hidden>
+              <button type="button" class="zen-subtle-action" id="btnSortTrigger" title="切换笔记排序方式">
+                <svg class="zen-ico" viewBox="0 0 24 24"><path d="M7 4v16m0 0l-3.5-3.5M7 20l3.5-3.5M17 20V4m0 0l-3.5 3.5M17 4l3.5 3.5"/></svg>
+                <span id="lblSortCurrent">创建 · 新→旧</span>
+                <span class="zen-caret">▾</span>
+              </button>
+              <div class="zen-sort-menu" id="sortDropdownMenu" hidden>
+                <button type="button" class="zen-sort-opt is-active" data-sort="ct_desc"><span>按创建顺序：从新到旧</span><i class="sort-chk">✓</i></button>
+                <button type="button" class="zen-sort-opt" data-sort="ct_asc"><span>按创建顺序：从旧到新</span><i class="sort-chk">✓</i></button>
+                <button type="button" class="zen-sort-opt" data-sort="mt_desc"><span>按编辑顺序：从新到旧</span><i class="sort-chk">✓</i></button>
+                <button type="button" class="zen-sort-opt" data-sort="mt_asc"><span>按编辑顺序：从旧到新</span><i class="sort-chk">✓</i></button>
+              </div>
+            </div>
+
+            <!-- 漫步模式：低调静谧的「重新漫步」与「上一批」按钮 -->
+            <div class="zen-review-tools" id="reviewTopTools" hidden>
+              <button type="button" class="zen-subtle-action" id="btnReshuffleReviewTop" title="换一批漫步笔记">
+                <svg class="zen-ico" viewBox="0 0 24 24"><path d="M20 11a8.1 8.1 0 0 0-15.5-2m-.5-4v4h4"/><path d="M4 13a8.1 8.1 0 0 0 15.5 2m.5 4v-4h-4"/></svg>
+                <span>重新漫步</span>
+              </button>
+              <button type="button" class="zen-subtle-action is-faint" id="btnPrevReviewTop" title="回到刚才那批漫步笔记" hidden>
+                <span>↩ 上一批</span>
+              </button>
+            </div>
+
+            <!-- 废纸篓模式：一键清空按钮 -->
+            <button type="button" class="zen-subtle-action is-danger-subtle" id="btnEmptyTrashTop" title="彻底清空废纸篓中全部笔记" hidden>
+              <svg class="zen-ico" viewBox="0 0 24 24"><path d="M5 7h14M9 7V5h6v2m-7 3v8m4-8v8m4-8v8M7 7l1 13h8l1-13"/></svg>
+              <span id="lblEmptyTrashTop">一键清空</span>
+            </button>
           </div>
           <div class="tb-right">
             <div class="search-box">
@@ -171,10 +203,10 @@
         <div class="pref-row">
           <label>一键字号预设</label>
           <div class="fs-preset-grid" id="fsPresetGrid">
-            <button type="button" class="fs-preset-btn" data-fs="16" data-uifs="14.5">清秀 16</button>
-            <button type="button" class="fs-preset-btn" data-fs="19" data-uifs="16">舒朗 19</button>
-            <button type="button" class="fs-preset-btn" data-fs="22" data-uifs="17.5">宽博 22</button>
-            <button type="button" class="fs-preset-btn" data-fs="26" data-uifs="19">醒目 26</button>
+            <button type="button" class="fs-preset-btn" data-fs="16" data-uifs="16">清秀 16</button>
+            <button type="button" class="fs-preset-btn" data-fs="19" data-uifs="17">舒朗 19</button>
+            <button type="button" class="fs-preset-btn" data-fs="22" data-uifs="18.5">宽博 22</button>
+            <button type="button" class="fs-preset-btn" data-fs="26" data-uifs="20">醒目 26</button>
           </div>
         </div>
         <div class="pref-row">
@@ -188,8 +220,8 @@
           <input type="range" id="rngFontSize" min="14" max="30" step="1" value="19" style="width:100%"/>
         </div>
         <div class="pref-row">
-          <label>侧栏与标签字号 <b id="lblUiFsVal">16px</b></label>
-          <input type="range" id="rngUiFontSize" min="13" max="22" step="0.5" value="16" style="width:100%"/>
+          <label>侧栏与标签字号 <b id="lblUiFsVal">17px</b></label>
+          <input type="range" id="rngUiFontSize" min="14" max="24" step="0.5" value="17" style="width:100%"/>
         </div>
         <div class="pref-row">
           <label>字体</label>
@@ -332,11 +364,11 @@
     <button type="button" class="lightbox-nav is-next" id="btnLightboxNext" title="下一张 (→)" hidden>›</button>
   </div>
 
-  <script src="./web/qr.js?v=f061cbbb01"></script>
-  <script src="./web/cloud.js?v=f061cbbb01"></script>
-  <script src="./web/editor.js?v=f061cbbb01"></script>
-  <script src="./web/share-card.js?v=f061cbbb01"></script>
-  <script src="./web/app.js?v=f061cbbb01"></script>
-  <script src="./web/mobile-ux.js?v=f061cbbb01"></script>
+  <script src="./web/qr.js?v=6684d647e0"></script>
+  <script src="./web/cloud.js?v=6684d647e0"></script>
+  <script src="./web/editor.js?v=6684d647e0"></script>
+  <script src="./web/share-card.js?v=6684d647e0"></script>
+  <script src="./web/app.js?v=6684d647e0"></script>
+  <script src="./web/mobile-ux.js?v=6684d647e0"></script>
 </body>
 </html>

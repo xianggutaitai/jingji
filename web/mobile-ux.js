@@ -108,7 +108,7 @@ window.JingJiToast = (() => {
     });
   }
 
-  // 2. 下拉动作：漫步模式下为「下拉再次漫步」，常规模式下为「下拉同步云端」
+  // 2. 下拉动作：仅在常规模式下触发「下拉同步云端」（漫步模式禁用下拉刷新，防止上滑阅读时误触换走笔记）
   function attachPullToRefresh(scrollEl) {
     if (!scrollEl) return;
     const ind = document.createElement('div');
@@ -119,15 +119,11 @@ window.JingJiToast = (() => {
     let startY = 0;
     let pulling = false;
     let armed = false;
-    let wheelOverscroll = 0;
-    let wheelResetTimer = null;
 
     const isReview = () => !!window.JingJiApp?.isReviewMode?.();
-    const idleLabel = () => isReview() ? '↓ 下拉换一批漫步笔记' : '↓ 下拉同步云端笔记';
-    const armedLabel = () => isReview() ? '↑ 松手再遇八则笔记' : '↑ 松手立即双向同步';
 
     const startPull = (clientY, target) => {
-      if (scrollEl.scrollTop > 2) { pulling = false; return; }
+      if (isReview() || scrollEl.scrollTop > 2) { pulling = false; return; }
       if (target?.closest?.('.jje-rich, .jje-source, textarea, input, button, a')) { pulling = false; return; }
       startY = clientY;
       pulling = true;
@@ -136,6 +132,12 @@ window.JingJiToast = (() => {
 
     const movePull = clientY => {
       if (!pulling) return;
+      if (isReview()) {
+        pulling = false;
+        ind.style.height = '0px';
+        ind.style.opacity = '0';
+        return;
+      }
       const dy = clientY - startY;
       if (dy <= 12) {
         ind.style.height = '0px';
@@ -148,40 +150,30 @@ window.JingJiToast = (() => {
       ind.style.opacity = String(Math.min(1, h / 46));
       if (h >= 46) {
         armed = true;
-        ind.firstElementChild.textContent = armedLabel();
+        ind.firstElementChild.textContent = '↑ 松手立即双向同步';
       } else {
         armed = false;
-        ind.firstElementChild.textContent = idleLabel();
+        ind.firstElementChild.textContent = '↓ 下拉同步云端笔记';
       }
     };
 
     const finishPull = async () => {
       if (!pulling) return;
       pulling = false;
-      if (armed) {
-        if (isReview()) {
-          ind.style.height = '0px';
-          ind.style.opacity = '0';
-          armed = false;
-          window.JingJiApp?.reshuffleReview?.();
-          window.JingJiToast.show('✓ 已换一批漫步笔记', 1500);
-          return;
-        }
-        if (window.JingJiCloud?.syncNow) {
-          ind.style.height = '44px';
-          ind.style.opacity = '1';
-          ind.firstElementChild.textContent = '↻ 正在与云端同步…';
-          try {
-            const r = await window.JingJiCloud.syncNow();
-            if (r && r.ok) {
-              await window.JingJiApp?.reloadDataSilently?.();
-              window.JingJiToast.show('✓ 已与云端保持最新');
-            } else {
-              window.JingJiToast.show(r?.reason || r?.error || '尚未绑定云盘');
-            }
-          } catch (err) {
-            window.JingJiToast.show('同步提示：' + (err.message || err));
+      if (armed && !isReview() && window.JingJiCloud?.syncNow) {
+        ind.style.height = '44px';
+        ind.style.opacity = '1';
+        ind.firstElementChild.textContent = '↻ 正在与云端同步…';
+        try {
+          const r = await window.JingJiCloud.syncNow();
+          if (r && r.ok) {
+            await window.JingJiApp?.reloadDataSilently?.();
+            window.JingJiToast.show('✓ 已与云端保持最新');
+          } else {
+            window.JingJiToast.show(r?.reason || r?.error || '尚未绑定云盘');
           }
+        } catch (err) {
+          window.JingJiToast.show('同步提示：' + (err.message || err));
         }
       }
       ind.style.height = '0px';
@@ -198,43 +190,6 @@ window.JingJiToast = (() => {
     }, { passive: true });
     scrollEl.addEventListener('touchend', finishPull, { passive: true });
     scrollEl.addEventListener('touchcancel', finishPull, { passive: true });
-
-    // 电脑端漫步模式支持鼠标按住空白处下拉或顶部滚轮继续上滚触发再次漫步
-    scrollEl.addEventListener('mousedown', e => {
-      if (!isReview() || e.button !== 0) return;
-      startPull(e.clientY, e.target);
-    });
-    window.addEventListener('mousemove', e => {
-      if (pulling) movePull(e.clientY);
-    });
-    window.addEventListener('mouseup', () => {
-      if (pulling) finishPull();
-    });
-    scrollEl.addEventListener('wheel', e => {
-      if (!isReview() || scrollEl.scrollTop > 0 || e.deltaY >= 0) {
-        wheelOverscroll = 0;
-        return;
-      }
-      wheelOverscroll += Math.abs(e.deltaY);
-      const h = Math.min(54, Math.round(wheelOverscroll * 0.18));
-      ind.style.height = h + 'px';
-      ind.style.opacity = String(Math.min(1, h / 42));
-      ind.firstElementChild.textContent = h >= 44 ? armedLabel() : idleLabel();
-      clearTimeout(wheelResetTimer);
-      if (wheelOverscroll >= 260) {
-        wheelOverscroll = 0;
-        ind.style.height = '0px';
-        ind.style.opacity = '0';
-        window.JingJiApp?.reshuffleReview?.();
-        window.JingJiToast.show('✓ 已换一批漫步笔记', 1500);
-        return;
-      }
-      wheelResetTimer = setTimeout(() => {
-        wheelOverscroll = 0;
-        ind.style.height = '0px';
-        ind.style.opacity = '0';
-      }, 280);
-    }, { passive: true });
   }
 
   // 3. Flomo 式手机左边缘右滑拉出侧边栏 + 侧栏内左滑收起手势

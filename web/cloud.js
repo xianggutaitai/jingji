@@ -1044,6 +1044,19 @@ window.JingJiCloud = (() => {
       return jsonResp({ ok: true, note });
     }
 
+    if (path === '/api/trash/empty' && method === 'POST') {
+      const allNotes = await idbGetAll('notes');
+      const trashedIds = allNotes.filter(n => n && n.trashed && n.id).map(n => n.id);
+      if (trashedIds.length) {
+        const now = Date.now();
+        await idbBulkPut('notes', [], trashedIds);
+        for (const id of trashedIds) runtime.tombstones[id] = now;
+        await persistStandaloneMeta();
+        scheduleStandaloneSync(1800);
+      }
+      return jsonResp({ ok: true, purgedCount: trashedIds.length, purgedIds: trashedIds });
+    }
+
     if (path.startsWith('/api/note/') && path.endsWith('/purge') && method === 'POST') {
       const nid = decodeURIComponent(path.slice('/api/note/'.length, -'/purge'.length));
       await idbDel('notes', nid);

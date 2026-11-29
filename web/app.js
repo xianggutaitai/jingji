@@ -40,18 +40,27 @@ window.JingJiApp = (() => {
     expandedRelFullSet: new Set(),
     expandedRelMoreIds: new Set(),
     reviewSeedIds: [],
+    prevReviewSeedIds: [],
     sbCollapsed: false,
     streamFilteredCache: [],
     streamRenderedCount: 0,
     prefs: {
       theme: 'mist',
       fs: window.innerWidth <= 860 ? 18 : 19,
-      uiFs: window.innerWidth <= 860 ? 15.5 : 16,
+      uiFs: window.innerWidth <= 860 ? 17.5 : 17,
       fw: 400,
       lh: 1.88,
       font: 'sans',
       pcShift: -70,
+      sortMode: 'ct_desc',
     },
+  };
+
+  const SORT_LABELS = {
+    ct_desc: '创建 · 新→旧',
+    ct_asc:  '创建 · 旧→新',
+    mt_desc: '编辑 · 新→旧',
+    mt_asc:  '编辑 · 旧→新',
   };
 
   let quickEditor = null;
@@ -88,6 +97,12 @@ window.JingJiApp = (() => {
       m.closest('.memo-card')?.classList.remove('has-open-menu');
       m.parentElement?.querySelector('.memo-more-trigger')?.classList.remove('is-open');
     });
+  }
+
+  function closeSortDropdown() {
+    const menu = $('sortDropdownMenu');
+    if (menu) menu.hidden = true;
+    $('btnSortTrigger')?.classList.remove('is-open');
   }
 
   /* ══════════════════════ 相关笔记（Intl.Segmenter 真实分词 + 跨期共鸣摘录引擎） ══════════════════════ */
@@ -486,7 +501,9 @@ window.JingJiApp = (() => {
     renderSidebar();
     renderStreamHeader();
 
-    const pool = state.notes.filter(n => target.trashed ? !!n.trashed : !n.trashed);
+    const pool = sortNotesList(state.notes.filter(n => target.trashed ? !!n.trashed : !n.trashed), {
+      respectPinned: !target.trashed && state.prefs.sortMode === 'ct_desc'
+    });
     state.streamFilteredCache = pool;
     const idx = pool.findIndex(x => x.id === nid);
     const needed = idx >= 0 ? Math.min(pool.length, Math.max(STREAM_PAGE_SIZE, idx + 8)) : STREAM_PAGE_SIZE;
@@ -703,6 +720,14 @@ window.JingJiApp = (() => {
       const saved = JSON.parse(localStorage.getItem(PREF_LS_KEY) || 'null');
       if (saved && typeof saved === 'object') {
         state.prefs = { ...state.prefs, ...saved };
+        if (!saved._sbFsBoostedV26) {
+          const curUi = Number(state.prefs.uiFs) || 16;
+          if (curUi <= 16.5) {
+            state.prefs.uiFs = window.innerWidth <= 860 ? Math.max(17.5, curUi + 1.5) : Math.max(17, curUi + 1);
+          }
+          state.prefs._sbFsBoostedV26 = true;
+          try { localStorage.setItem(PREF_LS_KEY, JSON.stringify(state.prefs)); } catch { }
+        }
       } else {
         const prev = JSON.parse(localStorage.getItem(PREV_PREF_KEY) || 'null');
         if (prev && typeof prev === 'object') {
@@ -727,7 +752,7 @@ window.JingJiApp = (() => {
     const p = state.prefs;
     const theme = THEME_COLORS[p.theme] ? p.theme : 'mist';
     const fs = Math.min(30, Math.max(14, Number(p.fs) || 19));
-    const uiFs = Math.min(22, Math.max(13, Number(p.uiFs) || 16));
+    const uiFs = Math.min(24, Math.max(14, Number(p.uiFs) || 17));
     const fw = Number(p.fw) === 500 ? 500 : 400;
     const lh = Number(p.lh) || 1.88;
     const pcShift = Number.isFinite(Number(p.pcShift)) ? Math.min(140, Math.max(-280, Number(p.pcShift))) : -70;
@@ -1103,16 +1128,68 @@ window.JingJiApp = (() => {
   }
 
   function renderStreamHeader() {
-    $('quickComposerCard').hidden = (state.nav === 'trash' || state.nav === 'review');
+    const isTagPage = !!state.filterTag;
+    const isReview = state.nav === 'review' && !isTagPage;
+    const isTrash = state.nav === 'trash' && !isTagPage;
+
+    $('quickComposerCard').hidden = (isTrash || isReview);
+
+    // 1. 标签页左上角 4 种排序选择器（严格仅在 #标签 页展示，保持主速记流纯粹留白；也可按需切换）
+    const sortWrap = $('sortMenuWrap');
+    if (sortWrap) {
+      sortWrap.hidden = !isTagPage;
+      const curSort = SORT_LABELS[state.prefs.sortMode] ? state.prefs.sortMode : 'ct_desc';
+      if ($('lblSortCurrent')) $('lblSortCurrent').textContent = SORT_LABELS[curSort];
+      document.querySelectorAll('#sortDropdownMenu .zen-sort-opt').forEach(btn => {
+        btn.classList.toggle('is-active', btn.dataset.sort === curSort);
+      });
+    }
+
+    // 2. 漫步模式低调按钮组（重新漫步 + 上一批回退防丢）
+    const revTools = $('reviewTopTools');
+    if (revTools) {
+      revTools.hidden = !isReview;
+      const prevBtn = $('btnPrevReviewTop');
+      if (prevBtn) prevBtn.hidden = !state.prevReviewSeedIds.length;
+    }
+
+    // 3. 废纸篓一键清空按钮
+    const emptyBtn = $('btnEmptyTrashTop');
+    if (emptyBtn) {
+      const trashCnt = state.notes.reduce((acc, n) => acc + (n.trashed ? 1 : 0), 0);
+      emptyBtn.hidden = !isTrash || trashCnt === 0;
+      if ($('lblEmptyTrashTop')) {
+        $('lblEmptyTrashTop').textContent = trashCnt > 0 ? `一键清空 (${trashCnt})` : '一键清空';
+      }
+    }
+  }
+
+  function isExcludedFromReview(n) {
+    return (n.tags || []).some(t =>
+      t === '得到/电子书' || t.startsWith('得到/电子书/') ||
+      t === '得到电子书' || t.startsWith('得到电子书/')
+    );
   }
 
   function reshuffleReview() {
+    if (state.reviewSeedIds.length) {
+      state.prevReviewSeedIds = [...state.reviewSeedIds];
+    }
     shuffleReviewNotes();
+    renderStreamHeader();
+    renderStreamList({ resetScroll: true });
+  }
+
+  function restorePrevReview() {
+    if (!state.prevReviewSeedIds.length) return;
+    state.reviewSeedIds = [...state.prevReviewSeedIds];
+    state.prevReviewSeedIds = [];
+    renderStreamHeader();
     renderStreamList({ resetScroll: true });
   }
 
   function shuffleReviewNotes() {
-    const pool = state.notes.filter(n => !n.trashed);
+    const pool = state.notes.filter(n => !n.trashed && !isExcludedFromReview(n));
     const picked = [];
     const used = new Set();
     const count = Math.min(8, pool.length);
@@ -1124,6 +1201,50 @@ window.JingJiApp = (() => {
       }
     }
     state.reviewSeedIds = picked;
+  }
+
+  function sortNotesList(list, { respectPinned = false } = {}) {
+    const mode = SORT_LABELS[state.prefs.sortMode] ? state.prefs.sortMode : 'ct_desc';
+    const copy = [...list];
+    copy.sort((a, b) => {
+      if (respectPinned) {
+        const pd = Number(!!b.pinned) - Number(!!a.pinned);
+        if (pd !== 0) return pd;
+      }
+      const cta = Number(a.ct || a.mt || 0), ctb = Number(b.ct || b.mt || 0);
+      const mta = Number(a.mt || a.ct || 0), mtb = Number(b.mt || b.ct || 0);
+      let diff = 0;
+      if (mode === 'ct_asc') diff = cta - ctb;
+      else if (mode === 'mt_desc') diff = mtb - mta;
+      else if (mode === 'mt_asc') diff = mta - mtb;
+      else diff = ctb - cta;
+      if (diff !== 0) return diff;
+      return String(b.id || '').localeCompare(String(a.id || ''));
+    });
+    return copy;
+  }
+
+  async function emptyTrashWithConfirm() {
+    const trashCnt = state.notes.reduce((acc, n) => acc + (n.trashed ? 1 : 0), 0);
+    if (!trashCnt) return;
+    const ok = await askConfirm({
+      title: '确认清空废纸篓？',
+      desc: `废纸篓内的 ${trashCnt} 条笔记将被彻底抹除，并同步从云端永久移除，无法恢复。`,
+      okText: '确认清空',
+    });
+    if (!ok) return;
+    const btn = $('btnEmptyTrashTop');
+    if (btn) btn.disabled = true;
+    try {
+      const res = await api('./api/trash/empty', { method: 'POST', body: '{}' });
+      state.notes = state.notes.filter(n => !n.trashed);
+      renderAll();
+      window.JingJiToast?.show?.(`✓ 已清空废纸篓（共抹除 ${res.purgedCount ?? trashCnt} 条笔记）`, 2400);
+    } catch (err) {
+      alert('清空废纸篓失败：' + (err.message || err));
+    } finally {
+      if (btn) btn.disabled = false;
+    }
   }
 
   function buildSingleStreamCard(n, q) {
@@ -1294,17 +1415,28 @@ window.JingJiApp = (() => {
 
     let items = [];
     if (state.nav === 'trash' && !state.filterTag) {
-      items = state.notes.filter(n => n.trashed && matchesNoteFilter(n, qLower));
+      items = state.notes
+        .filter(n => n.trashed && matchesNoteFilter(n, qLower))
+        .sort((a, b) => Number(b.trashedAt || b.mt || 0) - Number(a.trashedAt || a.mt || 0));
     } else if (state.nav === 'review' && !state.filterTag && !qLower) {
-      if (!state.reviewSeedIds.length) shuffleReviewNotes();
-      const map = new Map(state.notes.filter(n => !n.trashed).map(n => [n.id, n]));
+      const validPool = state.notes.filter(n => !n.trashed && !isExcludedFromReview(n));
+      const map = new Map(validPool.map(n => [n.id, n]));
       items = state.reviewSeedIds.map(id => map.get(id)).filter(Boolean);
+      if (!items.length && validPool.length) {
+        shuffleReviewNotes();
+        items = state.reviewSeedIds.map(id => map.get(id)).filter(Boolean);
+      }
     } else {
-      items = state.notes.filter(n => {
+      const filtered = state.notes.filter(n => {
         if (n.trashed) return false;
         if (!state.filterTag && state.nav === 'pinned' && !n.pinned) return false;
         return matchesNoteFilter(n, qLower);
       });
+      if (state.filterTag) {
+        items = sortNotesList(filtered, { respectPinned: false });
+      } else {
+        items = filtered.sort((a, b) => (Number(!!b.pinned) - Number(!!a.pinned)) || (Number(b.ct || b.mt || 0) - Number(a.ct || a.mt || 0)));
+      }
     }
 
     state.streamFilteredCache = items;
@@ -1350,6 +1482,22 @@ window.JingJiApp = (() => {
       sentinel.textContent = `已展 ${end} / ${items.length} 则`;
     } else {
       sentinel.hidden = true;
+      // 漫步模式读到底部时，提供一处低调的「重新漫步」入口，无需再滚回顶部
+      if (state.nav === 'review' && !state.filterTag && !state.searchQuery.trim() && items.length > 0) {
+        const foot = document.createElement('div');
+        foot.className = 'review-foot-bar';
+        foot.innerHTML = `
+          <button type="button" class="zen-subtle-action" data-review-foot="reshuffle">
+            <svg class="zen-ico" viewBox="0 0 24 24"><path d="M20 11a8.1 8.1 0 0 0-15.5-2m-.5-4v4h4"/><path d="M4 13a8.1 8.1 0 0 0 15.5 2m.5 4v-4h-4"/></svg>
+            <span>重新漫步</span>
+          </button>
+          ${state.prevReviewSeedIds.length ? '<button type="button" class="zen-subtle-action is-faint" data-review-foot="prev">↩ 上一批</button>' : ''}
+        `;
+        foot.querySelector('[data-review-foot="reshuffle"]').onclick = () => reshuffleReview();
+        const pf = foot.querySelector('[data-review-foot="prev"]');
+        if (pf) pf.onclick = () => restorePrevReview();
+        $('memoStreamList').appendChild(foot);
+      }
     }
     setTimeout(() => window.JingJiCloud?.hydrateVisibleImages?.(), 40);
   }
@@ -1536,6 +1684,7 @@ window.JingJiApp = (() => {
         state.notes = state.notes.filter(x => x.id !== n.id);
         card.remove();
         renderSidebar();
+        renderStreamHeader();
       }
     });
 
@@ -1672,7 +1821,35 @@ window.JingJiApp = (() => {
 
     document.addEventListener('click', e => {
       if (!e.target.closest('.memo-ops')) closeAllMoreMenus();
+      if (!e.target.closest('#sortMenuWrap')) closeSortDropdown();
     });
+    if ($('btnSortTrigger')) {
+      $('btnSortTrigger').onclick = e => {
+        e.stopPropagation();
+        const menu = $('sortDropdownMenu');
+        if (!menu) return;
+        const willOpen = menu.hidden;
+        closeSortDropdown();
+        if (willOpen) {
+          menu.hidden = false;
+          $('btnSortTrigger').classList.add('is-open');
+        }
+      };
+    }
+    document.querySelectorAll('#sortDropdownMenu .zen-sort-opt').forEach(opt => {
+      opt.onclick = () => {
+        const nextMode = opt.dataset.sort;
+        closeSortDropdown();
+        if (SORT_LABELS[nextMode]) {
+          savePrefs({ sortMode: nextMode });
+          renderStreamHeader();
+          renderStreamList({ resetScroll: true });
+        }
+      };
+    });
+    if ($('btnReshuffleReviewTop')) $('btnReshuffleReviewTop').onclick = () => reshuffleReview();
+    if ($('btnPrevReviewTop')) $('btnPrevReviewTop').onclick = () => restorePrevReview();
+    if ($('btnEmptyTrashTop')) $('btnEmptyTrashTop').onclick = () => emptyTrashWithConfirm();
     $('btnConfirmCancel').onclick = () => { if (confirmCallback) confirmCallback(false); };
     $('btnConfirmOk').onclick = () => { if (confirmCallback) confirmCallback(true); };
     if ($('btnJumpBack')) {
@@ -1839,7 +2016,7 @@ window.JingJiApp = (() => {
         stepFontSize(-1);
       } else if (e.altKey && e.key === '0') {
         e.preventDefault();
-        savePrefs({ fs: window.innerWidth <= 860 ? 18 : 19, uiFs: window.innerWidth <= 860 ? 15.5 : 16 });
+        savePrefs({ fs: window.innerWidth <= 860 ? 18 : 19, uiFs: window.innerWidth <= 860 ? 17.5 : 17 });
       } else if (!$('imgLightbox').hidden && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
         e.preventDefault();
         if (lightboxState.images.length > 1) {
@@ -1854,6 +2031,7 @@ window.JingJiApp = (() => {
       } else if (e.key === 'Escape') {
         if (confirmCallback) { confirmCallback(false); return; }
         closeAllMoreMenus();
+        closeSortDropdown();
         setMobileDrawer(false);
         $('imgLightbox').hidden = true;
         $('cloudModal').hidden = true;
