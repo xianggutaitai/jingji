@@ -1327,8 +1327,10 @@ window.JingJiEditor = class JingJiEditor {
           return;
         }
         const val = textNode.nodeValue || '';
-        textNode.nodeValue = val.slice(0, replaceStart) + it.value + val.slice(replaceEnd);
-        const pos = replaceStart + it.value.length;
+        const tail = val.slice(replaceEnd);
+        const inserted = (!tail && it.value.endsWith(' ')) ? (it.value.slice(0, -1) + '\u00a0') : it.value;
+        textNode.nodeValue = val.slice(0, replaceStart) + inserted + tail;
+        const pos = replaceStart + inserted.length;
         const r = document.createRange();
         r.setStart(textNode, Math.min(pos, textNode.nodeValue.length));
         r.collapse(true);
