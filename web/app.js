@@ -6,6 +6,9 @@ window.JingJiApp = (() => {
   const PREV_PREF_KEY = 'jingji.device.prefs.v2';
   const DAY_THEME_LS_KEY = 'wunian.device.dayTheme.v1';
   const QUICK_DRAFT_KEY = 'jingji.quick.draft.v1';
+  const RECENT_TAG_LS_KEY = 'wunian.recent.tags.v1';
+  const PINNED_QUICK_TAGS = ['置顶', '投资', '最近待看', '持续践行'];
+  const AUTO_IMPORT_TAG_ROOTS = new Set(['静读', '微信读书', '得到', '使用指南', '冲突副本']);
   const STREAM_PAGE_SIZE = 45;
 
   const THEME_COLORS = {
@@ -923,11 +926,56 @@ window.JingJiApp = (() => {
     return d.text || '';
   }
 
+  let recentPickedRev = 0;
+  let editorSugCache = { sig: '', value: null };
+
+  function loadRecentPickedTags() {
+    try {
+      const arr = JSON.parse(localStorage.getItem(RECENT_TAG_LS_KEY) || '[]');
+      return Array.isArray(arr) ? arr : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function recordRecentUsedTags(tagList) {
+    if (!Array.isArray(tagList) || !tagList.length) return;
+    const now = Date.now();
+    const cleaned = tagList
+      .map(t => String(t || '').trim().replace(/^#+/, '').replace(/^\/+|\/+$/g, ''))
+      .filter(t => t && !/\s/.test(t) && !AUTO_IMPORT_TAG_ROOTS.has(t.split('/')[0]));
+    if (!cleaned.length) return;
+    const prev = loadRecentPickedTags();
+    const next = [
+      ...cleaned.map(tag => ({ tag, ts: now })),
+      ...prev,
+    ].slice(0, 48);
+    try { localStorage.setItem(RECENT_TAG_LS_KEY, JSON.stringify(next)); } catch { }
+    recentPickedRev++;
+  }
+
   function getEditorSuggestions() {
-    const tagCounts = new Map();
-    const rootCounts = new Map();
+    let maxMt = 0;
+    let activeLen = 0;
+    let headId = '';
     for (const n of state.notes) {
       if (n.trashed) continue;
+      if (!headId) headId = n.id || '';
+      activeLen++;
+      const m = Number(n.mt || n.ct || 0);
+      if (m > maxMt) maxMt = m;
+    }
+    const cacheSig = `${activeLen}|${headId}|${maxMt}|${recentPickedRev}`;
+    if (editorSugCache.sig === cacheSig && editorSugCache.value) {
+      return editorSugCache.value;
+    }
+
+    const tagCounts = new Map();
+    const rootCounts = new Map();
+    const personalNotes = [];
+    for (const n of state.notes) {
+      if (n.trashed) continue;
+      if (!String(n.id || '').startsWith('n_jdh_')) personalNotes.push(n);
       for (const raw of (n.tags || [])) {
         const t = String(raw || '').trim();
         if (!t) continue;
@@ -942,10 +990,75 @@ window.JingJiApp = (() => {
     for (const [root, rcnt] of rootCounts.entries()) {
       if (rcnt > (tagCounts.get(root) || 0)) tagCounts.set(root, rcnt);
     }
+
     const sortedTags = [...tagCounts.entries()]
       .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'zh-CN'))
       .map(([name, count]) => ({ name, count }));
-    return { tags: sortedTags, notes: [] };
+
+    // 1. 固定四大置顶快捷标签（一输入 # 即按固定顺序置于顶部）
+    const pinnedSet = new Set(PINNED_QUICK_TAGS);
+    const quickPinned = PINNED_QUICK_TAGS.map(name => ({
+      name,
+      count: tagCounts.get(name) || 0,
+    }));
+
+    // 2. 自动计算最近经常使用的 1~2 个个人标签（排除四大固定标签与自动导入书摘容器标签）
+    const isEligibleDynamic = t => (
+      !!t &&
+      !/\s/.test(t) &&
+      !pinnedSet.has(t) &&
+      !AUTO_IMPORT_TAG_ROOTS.has(t.split('/')[0]) &&
+      (tagCounts.get(t) || 0) > 0
+    );
+
+    personalNotes.sort((a, b) => Math.max(Number(b.mt || 0), Number(b.ct || 0)) - Math.max(Number(a.mt || 0), Number(a.ct || 0)));
+    const nowMs = Date.now();
+    const recentHits = new Map();
+    const recentScores = new Map();
+
+    const scanLimit = Math.min(80, personalNotes.length);
+    for (let idx = 0; idx < scanLimit; idx++) {
+      const n = personalNotes[idx];
+      const ts = Math.max(Number(n.mt || 0), Number(n.ct || 0)) || nowMs;
+      const ageDays = Math.max(0, (nowMs - ts) / 86400000);
+      const w = (1 / (1 + ageDays / 14)) * 0.7 + (1 / (1 + idx * 0.08)) * 0.3;
+      for (const raw of (n.tags || [])) {
+        const t = String(raw || '').trim();
+        if (!isEligibleDynamic(t)) continue;
+        recentHits.set(t, (recentHits.get(t) || 0) + 1);
+        recentScores.set(t, (recentScores.get(t) || 0) + w);
+      }
+    }
+
+    for (const item of loadRecentPickedTags()) {
+      const t = String(item?.tag || '').trim();
+      if (!isEligibleDynamic(t)) continue;
+      const ageDays = Math.max(0, (nowMs - Number(item?.ts || 0)) / 86400000);
+      if (ageDays > 30) continue;
+      recentHits.set(t, (recentHits.get(t) || 0) + 0.65);
+      recentScores.set(t, (recentScores.get(t) || 0) + (0.5 / (1 + ageDays / 7)));
+    }
+
+    let dynCandidates = [...recentScores.keys()].filter(t =>
+      (recentHits.get(t) || 0) >= 2 || ((recentHits.get(t) || 0) >= 1 && (tagCounts.get(t) || 0) >= 3)
+    );
+    if (!dynCandidates.length) {
+      dynCandidates = [...recentScores.keys()];
+    }
+    dynCandidates.sort((a, b) => {
+      const sa = (recentScores.get(a) || 0) + Math.log2(1 + (tagCounts.get(a) || 0)) * 0.08;
+      const sb = (recentScores.get(b) || 0) + Math.log2(1 + (tagCounts.get(b) || 0)) * 0.08;
+      return sb - sa;
+    });
+
+    const quickRecent = dynCandidates.slice(0, 2).map(name => ({
+      name,
+      count: tagCounts.get(name) || 0,
+    }));
+
+    const result = { tags: sortedTags, quickPinned, quickRecent, notes: [] };
+    editorSugCache = { sig: cacheSig, value: result };
+    return result;
   }
 
   /* ══════════════════════ 字号、意境色调与水平微调 ══════════════════════ */
@@ -1571,6 +1684,7 @@ window.JingJiApp = (() => {
           onUploadImage: uploadImageFile,
           onOcrImage: ocrImageAsset,
           getSuggestions: getEditorSuggestions,
+          onPickTag: tagName => recordRecentUsedTags([tagName]),
           onChange: md => inlineEditDrafts.set(n.id, md),
           onSubmit: async md => saveMemoInlineEdit(n.id, md),
         });
@@ -2096,6 +2210,7 @@ window.JingJiApp = (() => {
         body: JSON.stringify({ id: nid, content: md }),
       });
       replaceNoteInState(d.note);
+      recordRecentUsedTags(d.note.tags || []);
       inlineEditDrafts.delete(nid);
       state.editingMemoId = ''; inlineMemoEditor = null;
       if (!skipRender) {
@@ -2137,6 +2252,7 @@ window.JingJiApp = (() => {
       });
       state.notes.unshift(d.note);
       upsertNoteInRelIndex(d.note);
+      recordRecentUsedTags(d.note.tags || []);
       sortNotesInMemory();
       quickEditor.clear();
       $('btnSubmitMemo').classList.add('is-empty');
@@ -2248,6 +2364,7 @@ window.JingJiApp = (() => {
       onUploadImage: uploadImageFile,
       onOcrImage: ocrImageAsset,
       getSuggestions: getEditorSuggestions,
+      onPickTag: tagName => recordRecentUsedTags([tagName]),
       onChange: md => {
         submitBtnEl.classList.toggle('is-empty', !String(md || '').trim());
         try { localStorage.setItem(QUICK_DRAFT_KEY, md); } catch { }

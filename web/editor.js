@@ -534,6 +534,7 @@ window.JingJiEditor = class JingJiEditor {
     this.onUploadImage = options.onUploadImage || null;
     this.onOcrImage = options.onOcrImage || null;
     this.getSuggestions = options.getSuggestions || (() => ({ tags: [], notes: [] }));
+    this.onPickTag = options.onPickTag || null;
     this.rightSlotEl = options.rightSlotEl || null;
 
     this.mode = 'wysiwyg';
@@ -977,7 +978,7 @@ window.JingJiEditor = class JingJiEditor {
     const before = ta.value.slice(0, pos);
     const lineStart = before.lastIndexOf('\n') + 1;
     const lineBefore = before.slice(lineStart);
-    const tagMatch = lineBefore.match(/(?:^|[\s，。；：！？、（）()])#([^\s#\[\]]{1,32})$/);
+    const tagMatch = lineBefore.match(/(?:^|[\s，。；：！？、（）()\[\]>*])#([^\s#\[\]]{0,32})$/);
     if (tagMatch) {
       const repStart = pos - tagMatch[1].length - 1;
       this._showSuggestions('tag', tagMatch[1], null, repStart, pos, true);
@@ -1077,7 +1078,7 @@ window.JingJiEditor = class JingJiEditor {
 
     if (tNode.nodeType === Node.TEXT_NODE) {
       const before = tNode.nodeValue.slice(0, tOff);
-      const tagMatch = before.match(/(?:^|[\s，。；：！？、（）()])#([^\s#\[\]]{1,32})$/);
+      const tagMatch = before.match(/(?:^|[\s，。；：！？、（）()\[\]>*])#([^\s#\[\]]{0,32})$/);
       if (tagMatch) {
         this._showSuggestions('tag', tagMatch[1], tNode, tOff - tagMatch[1].length - 1, tOff);
         return;
@@ -1216,31 +1217,61 @@ window.JingJiEditor = class JingJiEditor {
   }
 
   _showSuggestions(kind, query, textNode, replaceStart, replaceEnd, isSource = false) {
-    const { tags = [], notes = [] } = this.getSuggestions() || {};
+    const { tags = [], quickPinned = [], quickRecent = [], notes = [] } = this.getSuggestions() || {};
     const q = String(query || '').trim().toLowerCase();
     let list = [];
 
     if (kind === 'tag') {
-      // 必须输入至少 1 个字符才触发标签模糊联想，不再刚敲 # 就弹出一长串列表
       if (!q) {
-        this.suggestEl.hidden = true;
-        return;
-      }
-      const normTags = tags.map(t => typeof t === 'string' ? { name: t, count: 0 } : t);
-      const scored = [];
-      for (const item of normTags) {
-        const low = item.name.toLowerCase();
-        const fScore = this._fuzzyMatchScore(q, low);
-        if (fScore > 0) {
-          scored.push({ item, score: fScore + Math.min(80, Math.log2(1 + (item.count || 0)) * 8) });
+        // 一输入 # 即展示四大固定核心标签 + 1~2 个最近经常使用的个人标签
+        const pinnedItems = quickPinned.map(item => ({
+          tagName: item.name,
+          label: '#' + item.name,
+          count: item.count || 0,
+          metaText: item.count > 0 ? String(item.count) : '',
+          value: '#' + item.name + ' ',
+          dividerBefore: false,
+        }));
+        const recentItems = quickRecent.map((item, idx) => ({
+          tagName: item.name,
+          label: '#' + item.name,
+          count: item.count || 0,
+          metaText: item.count > 0 ? `近期 · ${item.count}` : '近期',
+          value: '#' + item.name + ' ',
+          dividerBefore: idx === 0 && pinnedItems.length > 0,
+        }));
+        list = [...pinnedItems, ...recentItems];
+      } else {
+        const quickBoostSet = new Set([
+          ...quickPinned.map(x => x.name),
+          ...quickRecent.map(x => x.name),
+        ]);
+        const normTags = tags.map(t => typeof t === 'string' ? { name: t, count: 0 } : t);
+        const seenNames = new Set(normTags.map(t => t.name));
+        for (const qp of quickPinned) {
+          if (qp?.name && !seenNames.has(qp.name)) {
+            seenNames.add(qp.name);
+            normTags.push({ name: qp.name, count: qp.count || 0 });
+          }
         }
+        const scored = [];
+        for (const item of normTags) {
+          const low = item.name.toLowerCase();
+          const fScore = this._fuzzyMatchScore(q, low);
+          if (fScore > 0) {
+            const boost = quickBoostSet.has(item.name) ? 16 : 0;
+            scored.push({ item, score: fScore + Math.min(80, Math.log2(1 + (item.count || 0)) * 8) + boost });
+          }
+        }
+        scored.sort((a, b) => b.score - a.score || (b.item.count || 0) - (a.item.count || 0));
+        list = scored.slice(0, 10).map(({ item }) => ({
+          tagName: item.name,
+          label: '#' + item.name,
+          count: item.count || 0,
+          metaText: item.count > 0 ? String(item.count) : '',
+          value: '#' + item.name + ' ',
+        }));
       }
-      scored.sort((a, b) => b.score - a.score || (b.item.count || 0) - (a.item.count || 0));
-      list = scored.slice(0, 10).map(({ item }) => ({
-        label: '#' + item.name,
-        count: item.count || 0,
-        value: '#' + item.name + ' ',
-      }));
     } else {
       const starts = [];
       const contains = [];
@@ -1258,10 +1289,17 @@ window.JingJiEditor = class JingJiEditor {
 
     if (!list.length) { this.suggestEl.hidden = true; return; }
     this._activeSugIdx = 0;
-    const headTitle = kind === 'tag' ? '选择标签 · ↑↓ 切换 · Enter 确认' : '引用文稿 · ↑↓ 切换 · Enter 确认';
+    const headTitle = kind === 'tag'
+      ? (!q ? '常用与近期标签 · ↑↓ 切换 · Enter 确认' : '选择标签 · ↑↓ 切换 · Enter 确认')
+      : '引用文稿 · ↑↓ 切换 · Enter 确认';
     this.suggestEl.innerHTML = `<div class="jje-sug-head">${headTitle}</div>`;
 
     list.forEach((it, idx) => {
+      if (it.dividerBefore) {
+        const sep = document.createElement('div');
+        sep.className = 'jje-sug-sep';
+        this.suggestEl.appendChild(sep);
+      }
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'jje-sug-item' + (idx === 0 ? ' is-active' : '');
@@ -1269,14 +1307,16 @@ window.JingJiEditor = class JingJiEditor {
       lblSpan.className = 'jje-sug-lbl';
       lblSpan.textContent = it.label;
       btn.appendChild(lblSpan);
-      if (it.count > 0) {
+      const rightMeta = it.metaText !== undefined ? it.metaText : (it.count > 0 ? String(it.count) : '');
+      if (rightMeta) {
         const cntSpan = document.createElement('span');
         cntSpan.className = 'jje-sug-cnt';
-        cntSpan.textContent = String(it.count);
+        cntSpan.textContent = rightMeta;
         btn.appendChild(cntSpan);
       }
       btn.addEventListener('mousedown', e => e.preventDefault());
       btn.addEventListener('click', () => {
+        if (kind === 'tag' && it.tagName) this.onPickTag?.(it.tagName);
         if (isSource) {
           const ta = this.srcEl;
           ta.focus();
@@ -1416,7 +1456,21 @@ window.JingJiEditor = class JingJiEditor {
     } else if (cmd === 'table') {
       this._insertTableNode(this._currentBlock());
     } else if (cmd === 'tag') {
-      document.execCommand('insertText', false, '#');
+      const sel = window.getSelection();
+      if (!sel || !sel.rangeCount || !this.richEl.contains(sel.anchorNode)) {
+        const target = this.richEl.lastElementChild || this.richEl;
+        const r = document.createRange();
+        r.selectNodeContents(target);
+        r.collapse(false);
+        sel?.removeAllRanges();
+        sel?.addRange(r);
+      }
+      let needSpace = false;
+      if (sel && sel.isCollapsed && sel.anchorNode?.nodeType === Node.TEXT_NODE && sel.anchorOffset > 0) {
+        const prevCh = sel.anchorNode.nodeValue[sel.anchorOffset - 1];
+        if (prevCh && !/[\s，。；：！？、（）()\[\]>*]/.test(prevCh)) needSpace = true;
+      }
+      document.execCommand('insertText', false, needSpace ? ' #' : '#');
       this._handleLiveInput();
     } else if (cmd === 'wikilink') {
       document.execCommand('insertText', false, '[[');
@@ -1448,10 +1502,15 @@ window.JingJiEditor = class JingJiEditor {
       tag: `#${sel}`,
       wikilink: `[[${sel}]]`,
     };
-    const rep = map[cmd] || '';
+    let rep = map[cmd] || '';
     if (!rep) return;
+    if (cmd === 'tag' && s === e && s > 0) {
+      const prevCh = ta.value[s - 1];
+      if (prevCh && !/[\s，。；：！？、（）()\[\]>*\n]/.test(prevCh)) rep = ' ' + rep;
+    }
     ta.setRangeText(rep, s, e, 'end');
     this._markdownCache = ta.value;
+    this._handleSourceInput();
     this.onChange(this._markdownCache);
   }
 

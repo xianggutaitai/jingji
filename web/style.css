@@ -840,6 +840,11 @@ mark.jj-search-hit { background: rgba(235, 196, 92, 0.48); border-radius: 3px; }
   border-bottom: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
   margin-bottom: 2px; user-select: none;
 }
+.jje-sug-sep {
+  height: 1px;
+  background: color-mix(in srgb, var(--line) 72%, transparent);
+  margin: 3px 6px;
+}
 .jje-sug-item {
   display: flex; align-items: center; justify-content: space-between; gap: 0.9em;
   width: 100%; text-align: left;
