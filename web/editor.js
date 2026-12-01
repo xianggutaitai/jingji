@@ -736,6 +736,14 @@ window.JingJiEditor = class JingJiEditor {
       }
     });
 
+    this.wrap.addEventListener('keydown', e => {
+      if ((e.ctrlKey || e.metaKey) && this._isEnterKey(e) && this.onSubmit) {
+        e.preventDefault();
+        e.stopPropagation();
+        this.suggestEl.hidden = true;
+        this.onSubmit(this.getMarkdown());
+      }
+    });
     this.richEl.addEventListener('keydown', e => this._onRichKeyDown(e));
     this.richEl.addEventListener('keyup', e => {
       if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Home' || e.key === 'End') {
@@ -856,7 +864,20 @@ window.JingJiEditor = class JingJiEditor {
     this.suggestEl.style.left = `${Math.round(left)}px`;
   }
 
+  _isEnterKey(e) {
+    return e.key === 'Enter' || e.key === '\n' || e.code === 'Enter' || e.code === 'NumpadEnter';
+  }
+
   _onRichKeyDown(e) {
+    // Ctrl+Enter / Cmd+Enter 永远最优先触发保存（即使刚编辑完 #标签 且标签下拉菜单仍处于打开状态）
+    if ((e.ctrlKey || e.metaKey) && this._isEnterKey(e) && this.onSubmit) {
+      e.preventDefault();
+      e.stopPropagation();
+      this.suggestEl.hidden = true;
+      this.onSubmit(this.getMarkdown());
+      return;
+    }
+
     if (this.isComposing) return;
 
     if (!this.suggestEl.hidden) {
@@ -872,7 +893,7 @@ window.JingJiEditor = class JingJiEditor {
         this._moveActiveSug(-1);
         return;
       }
-      if (e.key === 'Enter' || e.key === 'Tab') {
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 'Enter' || e.key === 'Tab')) {
         const active = items[this._activeSugIdx] || items[0];
         if (active) { e.preventDefault(); active.click(); return; }
       }
@@ -899,11 +920,6 @@ window.JingJiEditor = class JingJiEditor {
       }
     }
 
-    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && this.onSubmit) {
-      e.preventDefault();
-      this.onSubmit(this.getMarkdown());
-      return;
-    }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') {
       e.preventDefault();
       this.execCommand('bold');
@@ -949,20 +965,22 @@ window.JingJiEditor = class JingJiEditor {
   }
 
   _onSourceKeyDown(e) {
+    if ((e.ctrlKey || e.metaKey) && this._isEnterKey(e) && this.onSubmit) {
+      e.preventDefault();
+      e.stopPropagation();
+      this.suggestEl.hidden = true;
+      this.onSubmit(this.getMarkdown());
+      return;
+    }
     if (!this.suggestEl.hidden) {
       const items = [...this.suggestEl.querySelectorAll('.jje-sug-item')];
       if (e.key === 'Escape') { this.suggestEl.hidden = true; e.preventDefault(); return; }
       if (e.key === 'ArrowDown') { e.preventDefault(); this._moveActiveSug(1); return; }
       if (e.key === 'ArrowUp') { e.preventDefault(); this._moveActiveSug(-1); return; }
-      if (e.key === 'Enter' || e.key === 'Tab') {
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 'Enter' || e.key === 'Tab')) {
         const active = items[this._activeSugIdx] || items[0];
         if (active) { e.preventDefault(); active.click(); return; }
       }
-    }
-    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && this.onSubmit) {
-      e.preventDefault();
-      this.onSubmit(this.getMarkdown());
-      return;
     }
     if ((e.ctrlKey || e.metaKey) && e.key === '/') {
       e.preventDefault();
@@ -1331,6 +1349,7 @@ window.JingJiEditor = class JingJiEditor {
         const inserted = (!tail && it.value.endsWith(' ')) ? (it.value.slice(0, -1) + '\u00a0') : it.value;
         textNode.nodeValue = val.slice(0, replaceStart) + inserted + tail;
         const pos = replaceStart + inserted.length;
+        this.richEl.focus({ preventScroll: true });
         const r = document.createRange();
         r.setStart(textNode, Math.min(pos, textNode.nodeValue.length));
         r.collapse(true);
@@ -1467,9 +1486,18 @@ window.JingJiEditor = class JingJiEditor {
         sel?.removeAllRanges();
         sel?.addRange(r);
       }
+      let tNode = sel?.anchorNode;
+      let tOff = sel?.anchorOffset ?? 0;
+      if (tNode && tNode.nodeType === Node.ELEMENT_NODE && tOff > 0) {
+        const prev = tNode.childNodes[tOff - 1];
+        if (prev && prev.nodeType === Node.TEXT_NODE) {
+          tNode = prev;
+          tOff = prev.nodeValue.length;
+        }
+      }
       let needSpace = false;
-      if (sel && sel.isCollapsed && sel.anchorNode?.nodeType === Node.TEXT_NODE && sel.anchorOffset > 0) {
-        const prevCh = sel.anchorNode.nodeValue[sel.anchorOffset - 1];
+      if (sel && sel.isCollapsed && tNode?.nodeType === Node.TEXT_NODE && tOff > 0) {
+        const prevCh = tNode.nodeValue[tOff - 1];
         if (prevCh && !/[\s，。；：！？、（）()\[\]>*]/.test(prevCh)) needSpace = true;
       }
       document.execCommand('insertText', false, needSpace ? ' #' : '#');
