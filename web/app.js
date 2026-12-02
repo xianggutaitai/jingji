@@ -546,17 +546,65 @@ window.JingJiApp = (() => {
     return html.replace(re, '<mark class="rel-kw-hit">$1</mark>');
   }
 
+  function buildParsedMediaHtml(parsed, { allowOcr = false } = {}) {
+    if (!parsed) return '';
+    const isCloudStandalone = !!window.JingJiCloud?.isStandalone;
+    let imgGridHtml = '';
+    if (parsed.images && parsed.images.length) {
+      const canOcr = allowOcr && state.isLocal;
+      const cells = parsed.images.map((im, idx) => {
+        const cachedBlob = (isCloudStandalone && im.src) ? (window.JingJiCloud?.peekCachedMediaUrl?.(im.src) || '') : '';
+        const finalSrc = cachedBlob || im.src;
+        const hydratedAttr = cachedBlob ? ' data-hydrated="1"' : '';
+        const dataAsset = im.asset ? ` data-asset="${esc(im.asset)}"` : '';
+        const ocrBtn = (canOcr && im.asset)
+          ? `<button type="button" class="jj-fig-ocr" data-asset="${esc(im.asset)}" title="提取图中文字">识字</button>`
+          : '';
+        return (
+          `<div class="memo-img-cell" data-img-idx="${idx}" title="点击查看原图">` +
+          `<img src="${esc(finalSrc)}" alt="${esc(im.alt || '')}" loading="lazy"${dataAsset}${hydratedAttr}/>` +
+          ocrBtn +
+          `</div>`
+        );
+      }).join('');
+      imgGridHtml = `<div class="memo-img-grid" data-count="${parsed.images.length}">${cells}</div>`;
+    }
+
+    let audioFootHtml = '';
+    if (parsed.audios && parsed.audios.length) {
+      const boxes = parsed.audios.map(au => {
+        const cachedBlob = (isCloudStandalone && au.src) ? (window.JingJiCloud?.peekCachedMediaUrl?.(au.src) || '') : '';
+        const finalSrc = cachedBlob || au.src;
+        const hydratedAttr = cachedBlob ? ' data-hydrated="1"' : '';
+        const dataAsset = au.asset ? ` data-asset="${esc(au.asset)}"` : '';
+        return (
+          `<div class="jj-audio-box" data-audio-src="${esc(au.src)}" data-audio-label="${esc(au.label || '🎙 语音备忘录')}">` +
+          `<span class="jj-audio-lbl">${esc(au.label || '🎙 语音备忘录')}</span>` +
+          `<audio controls preload="none" src="${esc(finalSrc)}"${dataAsset}${hydratedAttr}></audio>` +
+          `</div>`
+        );
+      }).join('');
+      audioFootHtml = `<div class="memo-audio-foot">${boxes}</div>`;
+    }
+
+    return imgGridHtml + audioFootHtml;
+  }
+
   function buildResonantSnippet(note, matchedTerms, isFullExpanded) {
-    let body = String(note.content || '')
-      .replace(/!\[[^\]]*\]\([^)]+\)/g, '[配图] ')
+    const rawContent = String(note.content || '')
       .replace(/\n*——《[^》\n]+》\s*$/, '')
       .replace(/<!--[\s\S]*?-->/g, '')
       .trim();
 
     if (isFullExpanded) {
-      const parsed = window.JingJiMarkdown.splitMediaAndRenderCard(body, matchedTerms[0] || '');
-      return { html: parsed.bodyHtml, isExcerpted: false, canCollapse: body.length > 165 };
+      const parsed = window.JingJiMarkdown.splitMediaAndRenderCard(rawContent, matchedTerms[0] || '');
+      const mediaHtml = buildParsedMediaHtml(parsed, { allowOcr: false });
+      return { html: (parsed.bodyHtml || '') + mediaHtml, isExcerpted: false, canCollapse: rawContent.length > 165 || (parsed.images?.length > 0) };
     }
+
+    let body = rawContent
+      .replace(/!\[[^\]]*\]\([^)]+\)/g, '[配图] ')
+      .trim();
 
     // 清理行首孤立标签与引用符号，让正文摘录干净纯粹
     const paras = body
@@ -685,6 +733,7 @@ window.JingJiApp = (() => {
     card.querySelector('.memo-related-drawer')?.remove();
     if (state.expandedRelatedIds.has(note.id)) {
       card.insertAdjacentHTML('beforeend', buildRelatedDrawerHtml(note));
+      setTimeout(() => window.JingJiCloud?.hydrateVisibleImages?.(), 40);
     }
   }
 
@@ -803,6 +852,7 @@ window.JingJiApp = (() => {
 
       const listHtml = items.map((it, idx) => {
         const parsed = window.JingJiMarkdown.splitMediaAndRenderCard(it.content || '');
+        const mediaHtml = buildParsedMediaHtml(parsed, { allowOcr: false });
         const isLong = parsed.plainLen > 140 || parsed.lineCount >= 6;
         return `
           <div class="rel-card" data-vid="${esc(String(it.versionId))}" data-hidx="${idx}">
@@ -816,12 +866,14 @@ window.JingJiApp = (() => {
                 <button type="button" class="btn tiny" data-hist-act="restore" style="padding:.22em .78em;font-size:.92em">恢复此版本</button>
               </div>
             </div>
-            <div class="jj-prose rel-prose${isLong ? ' is-folded' : ''}" style="font-size:.94em">${parsed.bodyHtml || '<span class="muted">（空内容）</span>'}</div>
+            <div class="jj-prose rel-prose${isLong ? ' is-folded' : ''}" style="font-size:.94em">${parsed.bodyHtml || (mediaHtml ? '' : '<span class="muted">（空内容）</span>')}</div>
+            ${mediaHtml}
           </div>
         `;
       }).join('');
 
       body.innerHTML = `${curHeader}<div class="rel-list">${listHtml}</div>`;
+      setTimeout(() => window.JingJiCloud?.hydrateVisibleImages?.(), 40);
 
       body.onclick = async e => {
         const foldedEl = e.target.closest('.rel-prose.is-folded');
@@ -1727,23 +1779,7 @@ window.JingJiApp = (() => {
     const isExpanded = state.expandedMemos.has(n.id);
     const isCollapsed = heuristicLong && !isExpanded;
 
-    let imgGridHtml = '';
-    if (parsed.images.length) {
-      const canOcr = state.isLocal;
-      const cells = parsed.images.map((im, idx) => {
-        const dataAsset = im.asset ? ` data-asset="${esc(im.asset)}"` : '';
-        const ocrBtn = (canOcr && im.asset)
-          ? `<button type="button" class="jj-fig-ocr" data-asset="${esc(im.asset)}" title="提取图中文字">识字</button>`
-          : '';
-        return (
-          `<div class="memo-img-cell" data-img-idx="${idx}" title="点击查看原图">` +
-          `<img src="${esc(im.src)}" alt="${esc(im.alt)}" loading="lazy"${dataAsset}/>` +
-          ocrBtn +
-          `</div>`
-        );
-      }).join('');
-      imgGridHtml = `<div class="memo-img-grid" data-count="${parsed.images.length}">${cells}</div>`;
-    }
+    const mediaFootHtml = buildParsedMediaHtml(parsed, { allowOcr: true });
 
     const extraTags = (n.tags || []).filter(t => {
       if (!t) return false;
@@ -1774,7 +1810,7 @@ window.JingJiApp = (() => {
           </div>
         </div>
       ` : ''}
-      ${imgGridHtml}
+      ${mediaFootHtml}
       ${extraTagsHtml}
       ${state.expandedRelatedIds.has(n.id) ? buildRelatedDrawerHtml(n) : ''}
     `;
@@ -1928,6 +1964,27 @@ window.JingJiApp = (() => {
   }
 
   function bindStreamDelegation() {
+    document.addEventListener('load', e => {
+      const t = e.target;
+      if (t && t.tagName === 'IMG' && t.classList?.contains('is-loading-asset')) {
+        t.classList.remove('is-loading-asset');
+      }
+    }, true);
+
+    document.addEventListener('error', e => {
+      const t = e.target;
+      if (!t || t.tagName !== 'IMG' || !t.dataset?.asset) return;
+      if (window.JingJiCloud?.isStandalone) {
+        t.classList.add('is-loading-asset');
+        setTimeout(() => window.JingJiCloud?.hydrateVisibleImages?.({ retryFailedVisible: true }), 80);
+      } else if (!t.dataset.retriedLocal) {
+        t.dataset.retriedLocal = '1';
+        setTimeout(() => {
+          t.src = `./api/media/${t.dataset.asset}?r=1`;
+        }, 350);
+      }
+    }, true);
+
     $('memoStreamList').addEventListener('click', async e => {
       const card = e.target.closest('.memo-card');
       if (!card) return;
@@ -1986,7 +2043,8 @@ window.JingJiApp = (() => {
 
       const imgCell = e.target.closest('.memo-img-cell');
       if (imgCell) {
-        const allImgs = [...card.querySelectorAll('.memo-img-cell img')].map(im =>
+        const scopeEl = imgCell.closest('.rel-echo-item') || card;
+        const allImgs = [...scopeEl.querySelectorAll('.memo-img-cell img')].map(im =>
           (im.dataset.asset && im.dataset.hydrated !== '1')
             ? `./api/media/${im.dataset.asset}`
             : (im.getAttribute('src') || im.src)

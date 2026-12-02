@@ -467,6 +467,7 @@ window.JingJiMarkdown = (() => {
   function splitMediaAndRenderCard(md, highlightQuery = '') {
     const raw = String(md || '').replace(/\r\n/g, '\n');
     const images = [];
+    const audios = [];
     const lines = raw.split('\n');
     const keptLines = [];
     let inFence = false;
@@ -481,14 +482,23 @@ window.JingJiMarkdown = (() => {
         keptLines.push(ln);
         continue;
       }
-      const cleaned = ln.replace(/!\[([^\]]*)\]\(([^)\n]+)\)/g, (full, alt, url) => {
+      let cleaned = ln.replace(/!\[([^\]]*)\]\(([^)\n]+)\)/g, (full, alt, url) => {
         const clean = safeUrl(url);
         if (!clean) return '';
         const assetMatch = clean.match(/\/api\/media\/([^/?#]+)$/);
         images.push({ src: clean, alt: alt || '', asset: assetMatch ? assetMatch[1] : '' });
         return '';
       });
-      // 如果整行原本只有图片，剔除后避免留下多余空洞行
+      cleaned = cleaned.replace(/\[([^\]]+)\]\(([^)\n]+)\)/g, (full, label, url) => {
+        const clean = safeUrl(url);
+        if (clean && /\.(?:m4a|mp3|wav|ogg)$/i.test(clean)) {
+          const assetMatch = clean.match(/\/api\/media\/([^/?#]+)$/);
+          audios.push({ src: clean, label: label || '🎙 语音备忘录', asset: assetMatch ? assetMatch[1] : '' });
+          return '';
+        }
+        return full;
+      });
+      // 如果整行原本只有图片或独立语音条，剔除后避免留下多余空洞行
       if (ln.trim() && !cleaned.trim()) continue;
       keptLines.push(cleaned);
     }
@@ -501,6 +511,7 @@ window.JingJiMarkdown = (() => {
       bodyMd,
       bodyHtml,
       images,
+      audios,
       plainLen: bodyMd.replace(/\s+/g, '').length,
       lineCount: bodyMd ? bodyMd.split('\n').length : 0,
     };

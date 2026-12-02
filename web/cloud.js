@@ -511,28 +511,59 @@ window.JingJiCloud = (() => {
     return { entry, isLarge: byteLen > HOT_INLINE_LIMIT };
   }
 
-  /* ══════════════════════ 视口按需懒加载图片与语音（秒开不阻塞） ══════════════════════ */
+  /* ══════════════════════ 视口按需懒加载图片与语音（秒开不阻塞 + 并发限流重试） ══════════════════════ */
+  const MAX_CONCURRENT_MEDIA_DL = 4;
+  let activeMediaDownloads = 0;
+  const mediaDownloadWaiters = [];
+
+  async function withMediaDownloadSlot(fn) {
+    if (activeMediaDownloads >= MAX_CONCURRENT_MEDIA_DL) {
+      await new Promise(resolve => mediaDownloadWaiters.push(resolve));
+    }
+    activeMediaDownloads++;
+    try {
+      return await fn();
+    } finally {
+      activeMediaDownloads--;
+      const next = mediaDownloadWaiters.shift();
+      if (next) next();
+    }
+  }
+
   async function loadAssetIntoIDB(aname) {
     aname = aname.toLowerCase();
     const existing = await idbGet('assets', aname).catch(() => null);
     if (existing && existing.blob) return existing;
-    if (!IS_CLOUD_STANDALONE || !runtime.auth) return null;
+    if (!IS_CLOUD_STANDALONE) return null;
+    await ensureStandaloneMetaLoaded();
+    await loadAuth();
+    if (!runtime.auth) return null;
     const rmeta = runtime.remoteAssetsIndex[aname];
     if (!rmeta?.fileId) return null;
     if (assetLoadingPromises.has(aname)) return assetLoadingPromises.get(aname);
 
-    const p = (async () => {
+    const p = withMediaDownloadSlot(async () => {
       try {
-        const blob = await driveDownloadBlob(rmeta.fileId);
-        const rec = { blob, mime: blob.type || rmeta.mime || 'image/jpeg', size: blob.size, uploaded: true };
-        await idbSet('assets', aname, rec);
-        return rec;
-      } catch {
+        let lastErr = null;
+        for (let attempt = 0; attempt < 3; attempt++) {
+          try {
+            if (attempt > 0) {
+              await new Promise(r => setTimeout(r, attempt === 1 ? 450 : 1100));
+            }
+            const blob = await driveDownloadBlob(rmeta.fileId);
+            const rec = { blob, mime: blob.type || rmeta.mime || 'image/jpeg', size: blob.size, uploaded: true };
+            await idbSet('assets', aname, rec);
+            return rec;
+          } catch (err) {
+            lastErr = err;
+          }
+        }
+        if (lastErr) return null;
         return null;
       } finally {
         assetLoadingPromises.delete(aname);
       }
-    })();
+    });
     assetLoadingPromises.set(aname, p);
     return p;
   }
@@ -580,6 +611,7 @@ window.JingJiCloud = (() => {
     if (!aname) return false;
     if (assetBlobUrls.has(aname)) {
       el.src = assetBlobUrls.get(aname);
+      el.classList.remove('is-loading-asset');
       el.dataset.hydrated = '1';
       delete el.dataset.loadFailed;
       mediaObserver?.unobserve(el);
@@ -590,6 +622,7 @@ window.JingJiCloud = (() => {
       const rec = await loadAssetIntoIDB(aname);
       if (rec && rec.blob) {
         el.src = getOrCreateAssetBlobUrl(aname, rec.blob);
+        el.classList.remove('is-loading-asset');
         el.dataset.hydrated = '1';
         delete el.dataset.loadFailed;
         mediaObserver?.unobserve(el);
@@ -1391,6 +1424,13 @@ window.JingJiCloud = (() => {
         scheduleStandaloneSync(600, { markDirty: false });
       }
     });
+    let _scrollHydrateTimer = null;
+    window.addEventListener('scroll', () => {
+      clearTimeout(_scrollHydrateTimer);
+      _scrollHydrateTimer = setTimeout(() => {
+        hydrateVisibleImages({ retryFailedVisible: true });
+      }, 260);
+    }, { capture: true, passive: true });
 
     (async () => {
       const hash = window.location.hash || '';
