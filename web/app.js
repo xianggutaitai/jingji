@@ -2033,7 +2033,7 @@ window.JingJiApp = (() => {
       }
 
       const tagChip = e.target.closest('.jj-tag-chip');
-      if (tagChip) {
+      if (tagChip && !tagChip.closest('.jje-rich') && state.editingMemoId !== nid) {
         await guardUnsavedInlineEdit();
         const tg = tagChip.dataset.tag;
         state.filterTag = state.filterTag === tg ? '' : tg;

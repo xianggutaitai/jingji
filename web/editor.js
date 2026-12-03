@@ -83,14 +83,15 @@ window.JingJiMarkdown = (() => {
     s = s.replace(/==([^=]+)==/g, '<mark>$1</mark>');
     s = s.replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, '$1<em>$2</em>');
 
-    if (opts.interactiveTags) {
+    if (opts.interactiveTags || opts.forEditor) {
+      const ceAttr = opts.forEditor ? ' contenteditable="false"' : '';
       s = s.replace(
         /(^|[\s，。；：！？、（）()\[\]])#([^\s\x01\x02#，。；：！？、（）()\[\]&<>`"'.,;!?]{1,48})/g,
         (full, pre, tag) => {
           if (/^[0-9a-fA-F]{3}$|^[0-9a-fA-F]{6}$/.test(tag) && !/^\d+$/.test(tag)) return full;
           const cleanTag = tag.replace(/^\/+|\/+$/g, '');
           if (!cleanTag) return full;
-          return `${pre}<span class="jj-tag-chip" data-tag="${escHtml(cleanTag)}">#${escHtml(cleanTag)}</span>`;
+          return `${pre}<span class="jj-tag-chip"${ceAttr} data-tag="${cleanTag}">#${cleanTag}</span>`;
         }
       );
     }
@@ -246,6 +247,8 @@ window.JingJiMarkdown = (() => {
         continue;
       }
 
+      const ensureEditorTrail = h => (opts.forEditor && /contenteditable="false"[^>]*>[^<]*<\/span>$/.test(h)) ? (h + '<br/>') : h;
+
       // 引用块 >
       if (/^>\s?/.test(line)) {
         const qLines = [];
@@ -253,7 +256,7 @@ window.JingJiMarkdown = (() => {
           qLines.push(lines[i].replace(/^>\s?/, ''));
           i++;
         }
-        out.push(`<blockquote>${qLines.map(ql => renderInline(ql, opts)).join('<br/>') || '<br/>'}</blockquote>`);
+        out.push(`<blockquote>${ensureEditorTrail(qLines.map(ql => renderInline(ql, opts)).join('<br/>')) || '<br/>'}</blockquote>`);
         continue;
       }
 
@@ -262,7 +265,7 @@ window.JingJiMarkdown = (() => {
         const items = [];
         while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) {
           const rawItem = lines[i].replace(/^\s*[-*+]\s+/, '');
-          items.push(`<li>${renderInline(rawItem, opts) || (opts.forEditor ? '<br>' : '')}</li>`);
+          items.push(`<li>${ensureEditorTrail(renderInline(rawItem, opts)) || (opts.forEditor ? '<br>' : '')}</li>`);
           i++;
         }
         out.push(`<ul>${items.join('')}</ul>`);
@@ -274,7 +277,7 @@ window.JingJiMarkdown = (() => {
         const items = [];
         while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
           const rawItem = lines[i].replace(/^\s*\d+\.\s+/, '');
-          items.push(`<li>${renderInline(rawItem, opts) || (opts.forEditor ? '<br>' : '')}</li>`);
+          items.push(`<li>${ensureEditorTrail(renderInline(rawItem, opts)) || (opts.forEditor ? '<br>' : '')}</li>`);
           i++;
         }
         out.push(`<ol>${items.join('')}</ol>`);
@@ -292,7 +295,7 @@ window.JingJiMarkdown = (() => {
         pLines.push(renderInline(lines[i], opts));
         i++;
       }
-      out.push(`<p>${pLines.join('<br/>')}</p>`);
+      out.push(`<p>${ensureEditorTrail(pLines.join('<br/>'))}</p>`);
     }
 
     if (opts.forEditor) {
@@ -741,6 +744,25 @@ window.JingJiEditor = class JingJiEditor {
         return;
       }
 
+      const tagChip = e.target.closest('.jj-tag-chip');
+      if (tagChip && this.richEl.contains(tagChip)) {
+        const rect = tagChip.getBoundingClientRect();
+        const r = document.createRange();
+        if (e.clientX < rect.left + rect.width / 2) {
+          r.setStartBefore(tagChip);
+        } else if (tagChip.nextSibling && tagChip.nextSibling.nodeType === Node.TEXT_NODE) {
+          r.setStart(tagChip.nextSibling, 0);
+        } else {
+          if (!tagChip.nextSibling) tagChip.after(document.createElement('br'));
+          r.setStartAfter(tagChip);
+        }
+        r.collapse(true);
+        const sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(r);
+        return;
+      }
+
       const wlink = e.target.closest('.jj-wikilink');
       if (wlink && window.JingJiApp?.openByTitle) {
         window.JingJiApp.openByTitle(wlink.getAttribute('data-wikilink'));
@@ -879,6 +901,165 @@ window.JingJiEditor = class JingJiEditor {
     return e.key === 'Enter' || e.key === '\n' || e.code === 'Enter' || e.code === 'NumpadEnter';
   }
 
+  _handleTagChipBackspace(range) {
+    const sc = range.startContainer;
+    const so = range.startOffset;
+
+    // 1. 光标位于标签胶囊紧随的单个空格末尾（如刚选完标签 `[#投资] |`），退格先干净移除该空格并将光标稳稳停在胶囊右侧边缘，防止浏览器原生删除后光标跳到胶囊左侧
+    if (
+      sc.nodeType === Node.TEXT_NODE &&
+      so === 1 &&
+      sc.nodeValue.length === 1 &&
+      /^[ \u00a0]$/.test(sc.nodeValue) &&
+      sc.previousSibling?.nodeType === Node.ELEMENT_NODE &&
+      sc.previousSibling.classList.contains('jj-tag-chip')
+    ) {
+      const chip = sc.previousSibling;
+      sc.remove();
+      if (!chip.nextSibling) chip.after(document.createElement('br'));
+      const nr = document.createRange();
+      nr.setStartAfter(chip);
+      nr.collapse(true);
+      const sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(nr);
+      return true;
+    }
+
+    // 2. 光标紧贴在已成型标签胶囊右侧（`[#投资]|`），按一次退格直接整块移除整个标签胶囊
+    let targetChip = null;
+    if (sc.nodeType === Node.TEXT_NODE && so === 0) {
+      let prev = sc.previousSibling;
+      while (prev && prev.nodeType === Node.TEXT_NODE && prev.nodeValue === '') {
+        prev = prev.previousSibling;
+      }
+      if (prev?.nodeType === Node.ELEMENT_NODE && prev.classList.contains('jj-tag-chip')) {
+        targetChip = prev;
+      }
+    } else if (sc.nodeType === Node.ELEMENT_NODE && so > 0) {
+      let idx = so - 1;
+      while (idx >= 0 && sc.childNodes[idx]?.nodeType === Node.TEXT_NODE && sc.childNodes[idx].nodeValue === '') {
+        idx--;
+      }
+      const cand = idx >= 0 ? sc.childNodes[idx] : null;
+      if (cand?.nodeType === Node.ELEMENT_NODE && cand.classList.contains('jj-tag-chip')) {
+        targetChip = cand;
+      }
+    } else if (sc.parentElement?.closest?.('.jj-tag-chip')) {
+      targetChip = sc.parentElement.closest('.jj-tag-chip');
+    }
+
+    if (!targetChip || !this.richEl.contains(targetChip)) return false;
+    this._removeTagChipNode(targetChip);
+    return true;
+  }
+
+  _handleTagChipDelete(range) {
+    const sc = range.startContainer;
+    const so = range.startOffset;
+    let targetChip = null;
+
+    if (sc.nodeType === Node.TEXT_NODE && so === sc.nodeValue.length) {
+      let next = sc.nextSibling;
+      while (next && next.nodeType === Node.TEXT_NODE && next.nodeValue === '') {
+        next = next.nextSibling;
+      }
+      if (next?.nodeType === Node.ELEMENT_NODE && next.classList.contains('jj-tag-chip')) {
+        targetChip = next;
+      }
+    } else if (sc.nodeType === Node.ELEMENT_NODE) {
+      let idx = so;
+      while (idx < sc.childNodes.length && sc.childNodes[idx]?.nodeType === Node.TEXT_NODE && sc.childNodes[idx].nodeValue === '') {
+        idx++;
+      }
+      const cand = idx < sc.childNodes.length ? sc.childNodes[idx] : null;
+      if (cand?.nodeType === Node.ELEMENT_NODE && cand.classList.contains('jj-tag-chip')) {
+        targetChip = cand;
+      }
+    }
+
+    if (!targetChip || !this.richEl.contains(targetChip)) return false;
+    this._removeTagChipNode(targetChip);
+    return true;
+  }
+
+  _removeTagChipNode(targetChip) {
+    const parent = targetChip.parentNode;
+    const prevSib = targetChip.previousSibling;
+    const nextSib = targetChip.nextSibling;
+    targetChip.remove();
+
+    const nr = document.createRange();
+    if (prevSib && prevSib.nodeType === Node.TEXT_NODE) {
+      nr.setStart(prevSib, prevSib.nodeValue.length);
+    } else if (nextSib && nextSib.nodeType === Node.TEXT_NODE) {
+      nr.setStart(nextSib, 0);
+    } else if (parent) {
+      const hasContent = [...parent.childNodes].some(n =>
+        (n.nodeType === Node.TEXT_NODE && n.nodeValue.length > 0) ||
+        (n.nodeType === Node.ELEMENT_NODE && n.tagName !== 'BR')
+      );
+      if (!hasContent) {
+        parent.innerHTML = '<br>';
+        nr.setStart(parent, 0);
+      } else if (prevSib) {
+        nr.setStartAfter(prevSib);
+      } else {
+        nr.setStart(parent, 0);
+      }
+    }
+    nr.collapse(true);
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(nr);
+  }
+
+  _insertTagPillAtRange(tagName, textNode, replaceStart, replaceEnd) {
+    const cleanTag = String(tagName || '').trim().replace(/^#+/, '').replace(/^\/+|\/+$/g, '');
+    if (!cleanTag || !textNode || !textNode.parentNode) return;
+
+    const chip = document.createElement('span');
+    chip.className = 'jj-tag-chip';
+    chip.contentEditable = 'false';
+    chip.dataset.tag = cleanTag;
+    chip.textContent = '#' + cleanTag;
+
+    const val = textNode.nodeValue || '';
+    const beforeStr = val.slice(0, replaceStart);
+    const afterStr = val.slice(replaceEnd);
+
+    let afterNode;
+    const caretOff = 1;
+    if (!afterStr) {
+      afterNode = document.createTextNode('\u00a0');
+    } else if (/^[ \u00a0]/.test(afterStr)) {
+      afterNode = document.createTextNode(afterStr);
+    } else {
+      afterNode = document.createTextNode(' ' + afterStr);
+    }
+
+    if (beforeStr) {
+      textNode.nodeValue = beforeStr;
+      textNode.after(chip, afterNode);
+    } else {
+      textNode.replaceWith(chip, afterNode);
+    }
+
+    if (afterNode.nextSibling?.tagName === 'BR' && !afterNode.nextSibling.nextSibling) {
+      afterNode.nextSibling.remove();
+    }
+
+    this.richEl.focus({ preventScroll: true });
+    const r = document.createRange();
+    r.setStart(afterNode, Math.min(caretOff, afterNode.nodeValue.length));
+    r.collapse(true);
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(r);
+    this.suggestEl.hidden = true;
+    this._emitChange();
+  }
+
   _onRichKeyDown(e) {
     // Ctrl+Enter / Cmd+Enter 永远最优先触发保存（即使刚编辑完 #标签 且标签下拉菜单仍处于打开状态）
     if ((e.ctrlKey || e.metaKey) && this._isEnterKey(e) && this.onSubmit) {
@@ -890,6 +1071,25 @@ window.JingJiEditor = class JingJiEditor {
     }
 
     if (this.isComposing) return;
+
+    if ((e.key === 'Backspace' || e.key === 'Delete') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const sel = window.getSelection();
+      if (sel && sel.rangeCount && sel.isCollapsed) {
+        const r = sel.getRangeAt(0);
+        if (e.key === 'Backspace' && this._handleTagChipBackspace(r)) {
+          e.preventDefault();
+          this.suggestEl.hidden = true;
+          this._emitChange();
+          return;
+        }
+        if (e.key === 'Delete' && this._handleTagChipDelete(r)) {
+          e.preventDefault();
+          this.suggestEl.hidden = true;
+          this._emitChange();
+          return;
+        }
+      }
+    }
 
     if (!this.suggestEl.hidden) {
       const items = [...this.suggestEl.querySelectorAll('.jje-sug-item')];
@@ -1107,7 +1307,19 @@ window.JingJiEditor = class JingJiEditor {
 
     if (tNode.nodeType === Node.TEXT_NODE) {
       const before = tNode.nodeValue.slice(0, tOff);
-      const tagMatch = before.match(/(?:^|[\s，。；：！？、（）()\[\]>*])#([^\s#\[\]]{0,32})$/);
+      const spaceCommit = before.match(/(^|[\s\u00a0，。；：！？、（）()\[\]>*])#([^\s\u00a0#，。；：！？、（）()\[\]&<>`"'.,;!?]{1,48})[ \u00a0]$/);
+      if (spaceCommit) {
+        const rawTag = spaceCommit[2];
+        const isHexColor = /^[0-9a-fA-F]{3}$|^[0-9a-fA-F]{6}$/.test(rawTag) && !/^\d+$/.test(rawTag);
+        const cleanTag = rawTag.replace(/^\/+|\/+$/g, '');
+        if (cleanTag && !isHexColor) {
+          const hashStart = tOff - rawTag.length - 2;
+          this.onPickTag?.(cleanTag);
+          this._insertTagPillAtRange(cleanTag, tNode, hashStart, tOff);
+          return;
+        }
+      }
+      const tagMatch = before.match(/(?:^|[\s\u00a0，。；：！？、（）()\[\]>*])#([^\s\u00a0#\[\]]{0,32})$/);
       if (tagMatch) {
         this._showSuggestions('tag', tagMatch[1], tNode, tOff - tagMatch[1].length - 1, tOff);
         return;
@@ -1355,6 +1567,10 @@ window.JingJiEditor = class JingJiEditor {
           this.onChange(this._markdownCache);
           return;
         }
+        if (kind === 'tag' && it.tagName) {
+          this._insertTagPillAtRange(it.tagName, textNode, replaceStart, replaceEnd);
+          return;
+        }
         const val = textNode.nodeValue || '';
         const tail = val.slice(replaceEnd);
         const inserted = (!tail && it.value.endsWith(' ')) ? (it.value.slice(0, -1) + '\u00a0') : it.value;
@@ -1499,19 +1715,35 @@ window.JingJiEditor = class JingJiEditor {
       }
       let tNode = sel?.anchorNode;
       let tOff = sel?.anchorOffset ?? 0;
+      let afterChip = false;
       if (tNode && tNode.nodeType === Node.ELEMENT_NODE && tOff > 0) {
         const prev = tNode.childNodes[tOff - 1];
         if (prev && prev.nodeType === Node.TEXT_NODE) {
           tNode = prev;
           tOff = prev.nodeValue.length;
+        } else if (prev && prev.nodeType === Node.ELEMENT_NODE && prev.classList?.contains('jj-tag-chip')) {
+          afterChip = true;
         }
+      } else if (tNode && tNode.nodeType === Node.TEXT_NODE && tOff === 0 && tNode.previousSibling?.classList?.contains?.('jj-tag-chip')) {
+        afterChip = true;
       }
-      let needSpace = false;
-      if (sel && sel.isCollapsed && tNode?.nodeType === Node.TEXT_NODE && tOff > 0) {
+      let needSpace = afterChip;
+      if (!needSpace && sel && sel.isCollapsed && tNode?.nodeType === Node.TEXT_NODE && tOff > 0) {
         const prevCh = tNode.nodeValue[tOff - 1];
-        if (prevCh && !/[\s，。；：！？、（）()\[\]>*]/.test(prevCh)) needSpace = true;
+        if (prevCh && !/[\s\u00a0，。；：！？、（）()\[\]>*]/.test(prevCh)) needSpace = true;
       }
-      document.execCommand('insertText', false, needSpace ? ' #' : '#');
+      const insTxt = needSpace ? ' #' : '#';
+      if (afterChip && sel && sel.rangeCount) {
+        const r = sel.getRangeAt(0);
+        const tn = document.createTextNode(insTxt);
+        r.insertNode(tn);
+        r.setStart(tn, tn.nodeValue.length);
+        r.collapse(true);
+        sel.removeAllRanges();
+        sel.addRange(r);
+      } else {
+        document.execCommand('insertText', false, insTxt);
+      }
       this._handleLiveInput();
     } else if (cmd === 'wikilink') {
       document.execCommand('insertText', false, '[[');
