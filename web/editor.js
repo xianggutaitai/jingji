@@ -786,6 +786,28 @@ window.JingJiEditor = class JingJiEditor {
       }
     });
 
+    // 双击编辑器内已成型的标签胶囊：还原为可编辑 #标签 文本并立即弹出联想菜单，方便就地修改标签名
+    this.richEl.addEventListener('dblclick', e => {
+      const tagChip = e.target.closest('.jj-tag-chip');
+      if (!tagChip || !this.richEl.contains(tagChip)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const tagName = tagChip.dataset.tag || tagChip.textContent.replace(/^#/, '').trim();
+      if (!tagName) return;
+      this._justInsertedTagChip = null;
+      this._clearSelectedTagChips();
+      const editNode = document.createTextNode('#' + tagName);
+      tagChip.replaceWith(editNode);
+      const r = document.createRange();
+      r.setStart(editNode, editNode.nodeValue.length);
+      r.collapse(true);
+      const sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(r);
+      this._handleLiveInput();
+      this._emitChange();
+    });
+
     this.wrap.addEventListener('keydown', e => {
       if ((e.ctrlKey || e.metaKey) && this._isEnterKey(e) && this.onSubmit) {
         e.preventDefault();
@@ -973,8 +995,11 @@ window.JingJiEditor = class JingJiEditor {
       }
     } else if (sc.nodeType === Node.ELEMENT_NODE && so > 0) {
       let idx = so - 1;
-      while (idx >= 0 && sc.childNodes[idx]?.nodeType === Node.TEXT_NODE && sc.childNodes[idx].nodeValue === '') {
-        idx--;
+      while (idx >= 0) {
+        const node = sc.childNodes[idx];
+        if (node?.nodeType === Node.TEXT_NODE && node.nodeValue === '') { idx--; continue; }
+        if (node?.nodeType === Node.ELEMENT_NODE && node.tagName === 'BR') { idx--; continue; }
+        break;
       }
       const cand = idx >= 0 ? sc.childNodes[idx] : null;
       if (cand?.nodeType === Node.ELEMENT_NODE && cand.classList.contains('jj-tag-chip')) {
@@ -1074,7 +1099,8 @@ window.JingJiEditor = class JingJiEditor {
     }
 
     if (beforeStr) {
-      textNode.nodeValue = beforeStr;
+      // 若标签紧接在正文文字之后（如「先输入一段文字#投资」），自动在标签前补一格空格防止粘连
+      textNode.nodeValue = /[\s\u00a0]$/.test(beforeStr) ? beforeStr : (beforeStr + ' ');
       textNode.after(chip, afterNode);
     } else {
       textNode.replaceWith(chip, afterNode);
@@ -1274,10 +1300,10 @@ window.JingJiEditor = class JingJiEditor {
     const before = ta.value.slice(0, pos);
     const lineStart = before.lastIndexOf('\n') + 1;
     const lineBefore = before.slice(lineStart);
-    const tagMatch = lineBefore.match(/(?:^|[\s，。；：！？、（）()\[\]>*])#([^\s#\[\]]{0,32})$/);
+    const tagMatch = lineBefore.match(/(^|[^A-Za-z0-9_/#])#([^\s#\[\]]{0,32})$/);
     if (tagMatch) {
-      const repStart = pos - tagMatch[1].length - 1;
-      this._showSuggestions('tag', tagMatch[1], null, repStart, pos, true);
+      const repStart = pos - tagMatch[2].length - 1;
+      this._showSuggestions('tag', tagMatch[2], null, repStart, pos, true);
       return;
     }
     const wikiMatch = lineBefore.match(/\[\[([^\[\]]{0,30})$/);
@@ -1374,7 +1400,7 @@ window.JingJiEditor = class JingJiEditor {
 
     if (tNode.nodeType === Node.TEXT_NODE) {
       const before = tNode.nodeValue.slice(0, tOff);
-      const spaceCommit = before.match(/(^|[\s\u00a0，。；：！？、（）()\[\]>*])#([^\s\u00a0#，。；：！？、（）()\[\]&<>`"'.,;!?]{1,48})[ \u00a0]$/);
+      const spaceCommit = before.match(/(^|[^A-Za-z0-9_/#])#([^\s\u00a0#，。；：！？、（）()\[\]&<>`"'.,;!?]{1,48})[ \u00a0]$/);
       if (spaceCommit) {
         const rawTag = spaceCommit[2];
         const isHexColor = /^[0-9a-fA-F]{3}$|^[0-9a-fA-F]{6}$/.test(rawTag) && !/^\d+$/.test(rawTag);
@@ -1386,9 +1412,9 @@ window.JingJiEditor = class JingJiEditor {
           return;
         }
       }
-      const tagMatch = before.match(/(?:^|[\s\u00a0，。；：！？、（）()\[\]>*])#([^\s\u00a0#\[\]]{0,32})$/);
+      const tagMatch = before.match(/(^|[^A-Za-z0-9_/#])#([^\s\u00a0#\[\]]{0,32})$/);
       if (tagMatch) {
-        this._showSuggestions('tag', tagMatch[1], tNode, tOff - tagMatch[1].length - 1, tOff);
+        this._showSuggestions('tag', tagMatch[2], tNode, tOff - tagMatch[2].length - 1, tOff);
         return;
       }
       const wikiMatch = before.match(/\[\[([^\[\]]{0,30})$/);
