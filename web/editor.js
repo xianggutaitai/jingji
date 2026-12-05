@@ -759,24 +759,29 @@ window.JingJiEditor = class JingJiEditor {
 
       const tagChip = e.target.closest('.jj-tag-chip');
       if (tagChip && this.richEl.contains(tagChip)) {
+        e.preventDefault();
+        e.stopPropagation();
+        const tagName = tagChip.dataset.tag || tagChip.textContent.replace(/^#/, '').trim();
+        if (!tagName) return;
         this._justInsertedTagChip = null;
         this._clearSelectedTagChips();
-        const rect = tagChip.getBoundingClientRect();
-        const r = document.createRange();
-        if (e.clientX < rect.left + rect.width / 2) {
-          r.setStartBefore(tagChip);
-        } else if (tagChip.nextSibling && tagChip.nextSibling.nodeType === Node.TEXT_NODE) {
-          const nv = tagChip.nextSibling.nodeValue || '';
-          const off = /^[ \u00a0]/.test(nv) ? 1 : 0;
-          r.setStart(tagChip.nextSibling, off);
-        } else {
-          if (!tagChip.nextSibling) tagChip.after(document.createElement('br'));
-          r.setStartAfter(tagChip);
+        const editText = '#' + tagName;
+        const editNode = document.createTextNode(editText);
+        tagChip.replaceWith(editNode);
+        // 合并紧随其后的文本节点，避免改完再选标签时留下多余双空格
+        if (editNode.nextSibling && editNode.nextSibling.nodeType === Node.TEXT_NODE) {
+          editNode.nodeValue = editText + (editNode.nextSibling.nodeValue || '');
+          editNode.nextSibling.remove();
         }
+        this.richEl.focus({ preventScroll: true });
+        const r = document.createRange();
+        r.setStart(editNode, editText.length);
         r.collapse(true);
         const sel = window.getSelection();
         sel.removeAllRanges();
         sel.addRange(r);
+        this._handleLiveInput();
+        this._emitChange();
         return;
       }
 
@@ -786,26 +791,21 @@ window.JingJiEditor = class JingJiEditor {
       }
     });
 
-    // 双击编辑器内已成型的标签胶囊：还原为可编辑 #标签 文本并立即弹出联想菜单，方便就地修改标签名
-    this.richEl.addEventListener('dblclick', e => {
-      const tagChip = e.target.closest('.jj-tag-chip');
-      if (!tagChip || !this.richEl.contains(tagChip)) return;
-      e.preventDefault();
-      e.stopPropagation();
-      const tagName = tagChip.dataset.tag || tagChip.textContent.replace(/^#/, '').trim();
-      if (!tagName) return;
-      this._justInsertedTagChip = null;
-      this._clearSelectedTagChips();
-      const editNode = document.createTextNode('#' + tagName);
-      tagChip.replaceWith(editNode);
-      const r = document.createRange();
-      r.setStart(editNode, editNode.nodeValue.length);
-      r.collapse(true);
+    // 兼容 Android / iOS 手机软键盘退格（手机软键盘常触发 beforeinput 而非标准 keydown Backspace）
+    this.richEl.addEventListener('beforeinput', e => {
+      if (this.isComposing) return;
+      if (e.inputType !== 'deleteContentBackward' && e.inputType !== 'deleteContentForward') return;
       const sel = window.getSelection();
-      sel.removeAllRanges();
-      sel.addRange(r);
-      this._handleLiveInput();
-      this._emitChange();
+      if (!sel || !sel.rangeCount || !sel.isCollapsed) return;
+      const r = sel.getRangeAt(0);
+      const handled = e.inputType === 'deleteContentBackward'
+        ? this._handleTagChipBackspace(r)
+        : this._handleTagChipDelete(r);
+      if (handled) {
+        e.preventDefault();
+        this.suggestEl.hidden = true;
+        this._emitChange();
+      }
     });
 
     this.wrap.addEventListener('keydown', e => {
@@ -948,37 +948,24 @@ window.JingJiEditor = class JingJiEditor {
     const sc = range.startContainer;
     const so = range.startOffset;
 
-    // 1. 光标位于标签胶囊紧随的单个空格末尾（`[#投资] |`）
+    // 1. 光标位于标签胶囊紧随的单个空格之后（`[#投资] |` 或 `[#投资] |后续文字`），按退格直接连同该空格整块删除整个标签胶囊
     if (
       sc.nodeType === Node.TEXT_NODE &&
       so === 1 &&
-      sc.nodeValue.length === 1 &&
-      /^[ \u00a0]$/.test(sc.nodeValue) &&
-      sc.previousSibling?.nodeType === Node.ELEMENT_NODE &&
-      sc.previousSibling.classList.contains('jj-tag-chip')
+      /^[ \u00a0]/.test(sc.nodeValue)
     ) {
-      const chip = sc.previousSibling;
-      // 若刚刚才选完/成型了这个标签并立刻按退格，直接一次删掉「标签 + 自动空格」，手感更直觉
-      if (this._justInsertedTagChip === chip) {
+      let prev = sc.previousSibling;
+      while (prev && prev.nodeType === Node.TEXT_NODE && prev.nodeValue === '') {
+        prev = prev.previousSibling;
+      }
+      if (prev?.nodeType === Node.ELEMENT_NODE && prev.classList.contains('jj-tag-chip')) {
         this._justInsertedTagChip = null;
         this._clearSelectedTagChips();
-        sc.remove();
-        this._removeTagChipNode(chip);
+        if (sc.nodeValue.length === 1) sc.remove();
+        else sc.nodeValue = sc.nodeValue.slice(1);
+        this._removeTagChipNode(prev);
         return true;
       }
-      // 否则先干净移除该空格并高亮提示胶囊（再按一次退格即可整块删除），避免误删正文时顺手删错标签
-      this._justInsertedTagChip = null;
-      this._clearSelectedTagChips();
-      sc.remove();
-      if (!chip.nextSibling) chip.after(document.createElement('br'));
-      chip.classList.add('is-armed-delete');
-      const nr = document.createRange();
-      nr.setStartAfter(chip);
-      nr.collapse(true);
-      const sel = window.getSelection();
-      sel.removeAllRanges();
-      sel.addRange(nr);
-      return true;
     }
 
     // 2. 光标紧贴在已成型标签胶囊右侧（`[#投资]|`），按一次退格直接整块移除整个标签胶囊

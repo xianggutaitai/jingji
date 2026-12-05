@@ -769,7 +769,7 @@ mark.jj-search-hit { background: rgba(235, 196, 92, 0.48); border-radius: 3px; }
 }
 .jj-tag-chip:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); }
 .jje-rich .jj-tag-chip {
-  cursor: text;
+  cursor: pointer;
   user-select: none;
   -webkit-user-select: none;
   margin: 0 1px;
