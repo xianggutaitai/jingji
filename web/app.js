@@ -1710,14 +1710,40 @@ window.JingJiApp = (() => {
     }
   }
 
+  function replaceSingleStreamCardInPlace(nid) {
+    const oldCard = document.querySelector(`#memoStreamList .memo-card[data-id="${CSS.escape(nid)}"]`);
+    const n = state.notes.find(x => x.id === nid);
+    if (!oldCard || !n) {
+      renderStreamList({ resetScroll: false });
+      return;
+    }
+    const newCard = buildSingleStreamCard(n, state.searchQuery.trim());
+    oldCard.replaceWith(newCard);
+    if (state.editingMemoId !== nid) {
+      syncCardCollapseDOM(newCard);
+    }
+    setTimeout(() => window.JingJiCloud?.hydrateVisibleImages?.(), 40);
+  }
+
+  async function enterInlineEdit(nid) {
+    const prevId = state.editingMemoId;
+    if (prevId && prevId !== nid) {
+      await guardUnsavedInlineEdit();
+      replaceSingleStreamCardInPlace(prevId);
+    }
+    state.editingMemoId = nid;
+    replaceSingleStreamCardInPlace(nid);
+  }
+
   function buildSingleStreamCard(n, q) {
     const card = document.createElement('article');
     card.className = 'memo-card';
     card.dataset.id = n.id;
 
     if (state.editingMemoId === n.id) {
+      card.classList.add('is-editing');
       card.innerHTML = `
-        <div class="memo-head"><span>修订字句</span></div>
+        <div class="memo-head"><span>修订字句</span><span class="muted" style="font-size:.82em">Ctrl+Enter 保存 · Esc 退出</span></div>
         <div class="inline-edit-mount"></div>
       `;
       const rightActions = document.createElement('div');
@@ -1727,24 +1753,22 @@ window.JingJiApp = (() => {
         <button type="button" class="btn tiny" data-act="save-edit">保存</button>
       `;
       const draftMd = inlineEditDrafts.has(n.id) ? inlineEditDrafts.get(n.id) : (n.content || '');
-      setTimeout(() => {
-        inlineMemoEditor = new window.JingJiEditor({
-          mount: card.querySelector('.inline-edit-mount'),
-          compact: true,
-          initialMarkdown: draftMd,
-          rightSlotEl: rightActions,
-          onUploadImage: uploadImageFile,
-          onOcrImage: ocrImageAsset,
-          getSuggestions: getEditorSuggestions,
-          onPickTag: tagName => recordRecentUsedTags([tagName]),
-          onChange: md => inlineEditDrafts.set(n.id, md),
-          onSubmit: async md => saveMemoInlineEdit(n.id, md),
-        });
-        inlineMemoEditor.focus();
-      }, 0);
+      inlineMemoEditor = new window.JingJiEditor({
+        mount: card.querySelector('.inline-edit-mount'),
+        compact: true,
+        initialMarkdown: draftMd,
+        rightSlotEl: rightActions,
+        onUploadImage: uploadImageFile,
+        onOcrImage: ocrImageAsset,
+        getSuggestions: getEditorSuggestions,
+        onPickTag: tagName => recordRecentUsedTags([tagName]),
+        onChange: md => inlineEditDrafts.set(n.id, md),
+        onSubmit: async md => saveMemoInlineEdit(n.id, md),
+      });
+      requestAnimationFrame(() => inlineMemoEditor?.focusEnd?.());
       rightActions.querySelector('[data-act="cancel-edit"]').onclick = () => {
         inlineEditDrafts.delete(n.id);
-        state.editingMemoId = ''; inlineMemoEditor = null; renderStreamList({ resetScroll: false });
+        state.editingMemoId = ''; inlineMemoEditor = null; replaceSingleStreamCardInPlace(n.id);
       };
       rightActions.querySelector('[data-act="save-edit"]').onclick = async () => {
         if (inlineMemoEditor) await saveMemoInlineEdit(n.id, inlineMemoEditor.getMarkdown());
@@ -1817,11 +1841,7 @@ window.JingJiApp = (() => {
 
     if (!n.trashed) {
       card.querySelector('.memo-body')?.addEventListener('dblclick', async () => {
-        if (state.editingMemoId && state.editingMemoId !== n.id) {
-          await guardUnsavedInlineEdit();
-        }
-        state.editingMemoId = n.id;
-        renderStreamList({ resetScroll: false });
+        await enterInlineEdit(n.id);
       });
     }
     return card;
@@ -2145,11 +2165,7 @@ window.JingJiApp = (() => {
         renderStreamHeader();
         renderStreamList({ resetScroll: false });
       } else if (act === 'edit') {
-        if (state.editingMemoId && state.editingMemoId !== n.id) {
-          await guardUnsavedInlineEdit();
-        }
-        state.editingMemoId = n.id;
-        renderStreamList({ resetScroll: false });
+        await enterInlineEdit(n.id);
       } else if (act === 'copy') {
         await copyTextSafe((n.title ? `${n.title}\n\n` : '') + (n.content || ''));
         actEl.textContent = '已复制';
@@ -2272,7 +2288,13 @@ window.JingJiApp = (() => {
       state.editingMemoId = ''; inlineMemoEditor = null;
       if (!skipRender) {
         renderSidebar();
-        renderStreamList({ resetScroll: false });
+        const curSort = state.prefs.sortMode || 'ct_desc';
+        const needResort = state.filterTag && (curSort === 'mt_desc' || curSort === 'mt_asc');
+        if (needResort || !matchesNoteFilter(d.note, state.searchQuery.trim().toLowerCase())) {
+          renderStreamList({ resetScroll: false });
+        } else {
+          replaceSingleStreamCardInPlace(nid);
+        }
       }
     } finally {
       isSavingInline = false;
@@ -2853,6 +2875,9 @@ window.JingJiApp = (() => {
         if (confirmCallback) confirmCallback(true);
       } else if (e.key === 'Escape') {
         if (confirmCallback) { confirmCallback(false); return; }
+        const anyModalOpen = !$('imgLightbox').hidden || !$('cloudModal').hidden || !$('themeModal').hidden ||
+          !$('shareCardModal').hidden || !$('relatedModal').hidden || !$('historyModal').hidden ||
+          ($('tagRenameModal') && !$('tagRenameModal').hidden);
         closeAllMoreMenus();
         closeSortDropdown();
         setMobileDrawer(false);
@@ -2863,6 +2888,17 @@ window.JingJiApp = (() => {
         $('relatedModal').hidden = true;
         $('historyModal').hidden = true;
         if ($('tagRenameModal')) $('tagRenameModal').hidden = true;
+        if (!anyModalOpen && state.editingMemoId && inlineMemoEditor && (!inlineMemoEditor.suggestEl || inlineMemoEditor.suggestEl.hidden)) {
+          const eid = state.editingMemoId;
+          guardUnsavedInlineEdit().then(() => {
+            if (state.editingMemoId === eid) {
+              inlineEditDrafts.delete(eid);
+              state.editingMemoId = '';
+              inlineMemoEditor = null;
+            }
+            replaceSingleStreamCardInPlace(eid);
+          });
+        }
       }
     });
 

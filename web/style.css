@@ -775,6 +775,10 @@ mark.jj-search-hit { background: rgba(235, 196, 92, 0.48); border-radius: 3px; }
   margin: 0 1px;
   vertical-align: baseline;
 }
+.jje-rich .jj-tag-chip.is-armed-delete {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--accent) 55%, transparent);
+}
 .jj-wikilink {
   display: inline-block; color: var(--accent);
   border-bottom: 1px dashed var(--accent); padding: 0 2px;
@@ -826,6 +830,14 @@ mark.jj-search-hit { background: rgba(235, 196, 92, 0.48); border-radius: 3px; }
 
 .jje-rich { position: relative; min-height: 3.8em; outline: none; padding: 0.2em 0; }
 .jje-wrap.is-compact .jje-rich { min-height: 3.6em; max-height: 340px; overflow-y: auto; }
+.memo-card.is-editing {
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--line));
+  box-shadow: 0 6px 22px rgba(16, 30, 34, 0.06);
+}
+.memo-card.is-editing .jje-wrap.is-compact .jje-rich {
+  min-height: 4.6em;
+  max-height: 62vh;
+}
 .jje-wrap.is-compact .jje-rich.is-empty { overflow-y: hidden; }
 .jje-rich.is-empty::before {
   content: attr(data-placeholder); color: color-mix(in srgb, var(--muted) 78%, transparent);

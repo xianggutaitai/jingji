@@ -349,7 +349,19 @@ window.JingJiMarkdown = (() => {
   }
 
   function serializeChildrenInline(el) {
-    return [...el.childNodes].map(serializeInlineNode).join('').replace(/\n+$/g, '');
+    const parts = [];
+    let prevWasTagChip = false;
+    for (const ch of el.childNodes) {
+      const piece = serializeInlineNode(ch);
+      if (!piece) continue;
+      const isTagChip = ch.nodeType === Node.ELEMENT_NODE && ch.classList.contains('jj-tag-chip');
+      if (prevWasTagChip && !/^[\s\n，。；：！？、（）()\[\].,;!?]/.test(piece)) {
+        parts.push(' ');
+      }
+      parts.push(piece);
+      prevWasTagChip = isTagChip;
+    }
+    return parts.join('').replace(/\n+$/g, '');
   }
 
   function serializeTable(tableEl) {
@@ -556,6 +568,7 @@ window.JingJiEditor = class JingJiEditor {
     this._suppressChange = false;
     this._markdownCache = '';
     this._activeSugIdx = 0;
+    this._justInsertedTagChip = null;
 
     this._buildDOM();
     this._bindEvents();
@@ -746,12 +759,16 @@ window.JingJiEditor = class JingJiEditor {
 
       const tagChip = e.target.closest('.jj-tag-chip');
       if (tagChip && this.richEl.contains(tagChip)) {
+        this._justInsertedTagChip = null;
+        this._clearSelectedTagChips();
         const rect = tagChip.getBoundingClientRect();
         const r = document.createRange();
         if (e.clientX < rect.left + rect.width / 2) {
           r.setStartBefore(tagChip);
         } else if (tagChip.nextSibling && tagChip.nextSibling.nodeType === Node.TEXT_NODE) {
-          r.setStart(tagChip.nextSibling, 0);
+          const nv = tagChip.nextSibling.nodeValue || '';
+          const off = /^[ \u00a0]/.test(nv) ? 1 : 0;
+          r.setStart(tagChip.nextSibling, off);
         } else {
           if (!tagChip.nextSibling) tagChip.after(document.createElement('br'));
           r.setStartAfter(tagChip);
@@ -901,11 +918,15 @@ window.JingJiEditor = class JingJiEditor {
     return e.key === 'Enter' || e.key === '\n' || e.code === 'Enter' || e.code === 'NumpadEnter';
   }
 
+  _clearSelectedTagChips() {
+    this.richEl?.querySelectorAll('.jj-tag-chip.is-armed-delete').forEach(el => el.classList.remove('is-armed-delete'));
+  }
+
   _handleTagChipBackspace(range) {
     const sc = range.startContainer;
     const so = range.startOffset;
 
-    // 1. 光标位于标签胶囊紧随的单个空格末尾（如刚选完标签 `[#投资] |`），退格先干净移除该空格并将光标稳稳停在胶囊右侧边缘，防止浏览器原生删除后光标跳到胶囊左侧
+    // 1. 光标位于标签胶囊紧随的单个空格末尾（`[#投资] |`）
     if (
       sc.nodeType === Node.TEXT_NODE &&
       so === 1 &&
@@ -915,8 +936,20 @@ window.JingJiEditor = class JingJiEditor {
       sc.previousSibling.classList.contains('jj-tag-chip')
     ) {
       const chip = sc.previousSibling;
+      // 若刚刚才选完/成型了这个标签并立刻按退格，直接一次删掉「标签 + 自动空格」，手感更直觉
+      if (this._justInsertedTagChip === chip) {
+        this._justInsertedTagChip = null;
+        this._clearSelectedTagChips();
+        sc.remove();
+        this._removeTagChipNode(chip);
+        return true;
+      }
+      // 否则先干净移除该空格并高亮提示胶囊（再按一次退格即可整块删除），避免误删正文时顺手删错标签
+      this._justInsertedTagChip = null;
+      this._clearSelectedTagChips();
       sc.remove();
       if (!chip.nextSibling) chip.after(document.createElement('br'));
+      chip.classList.add('is-armed-delete');
       const nr = document.createRange();
       nr.setStartAfter(chip);
       nr.collapse(true);
@@ -927,6 +960,8 @@ window.JingJiEditor = class JingJiEditor {
     }
 
     // 2. 光标紧贴在已成型标签胶囊右侧（`[#投资]|`），按一次退格直接整块移除整个标签胶囊
+    this._justInsertedTagChip = null;
+    this._clearSelectedTagChips();
     let targetChip = null;
     if (sc.nodeType === Node.TEXT_NODE && so === 0) {
       let prev = sc.previousSibling;
@@ -1056,6 +1091,8 @@ window.JingJiEditor = class JingJiEditor {
     const sel = window.getSelection();
     sel.removeAllRanges();
     sel.addRange(r);
+    this._clearSelectedTagChips();
+    this._justInsertedTagChip = !afterStr ? chip : null;
     this.suggestEl.hidden = true;
     this._emitChange();
   }
@@ -1142,7 +1179,37 @@ window.JingJiEditor = class JingJiEditor {
       return;
     }
 
+    if (e.key !== 'Backspace' && e.key !== 'Delete' && e.key !== 'Shift' && e.key !== 'Control' && e.key !== 'Meta' && e.key !== 'Alt') {
+      this._justInsertedTagChip = null;
+      this._clearSelectedTagChips();
+    }
+
     if (e.key === 'Enter' && !e.shiftKey) {
+      const selE = window.getSelection();
+      if (selE && selE.rangeCount && selE.isCollapsed) {
+        const re = selE.getRangeAt(0);
+        const scE = re.startContainer;
+        const soE = re.startOffset;
+        const prevChild = (scE.nodeType === Node.ELEMENT_NODE && soE > 0) ? scE.childNodes[soE - 1] : null;
+        if (prevChild?.nodeType === Node.ELEMENT_NODE && prevChild.classList.contains('jj-tag-chip')) {
+          const blk = this._currentBlock();
+          if (blk && /^(P|DIV)$/.test(blk.tagName)) {
+            const hasRest = [...blk.childNodes].slice(soE).some(n =>
+              (n.nodeType === Node.TEXT_NODE && n.nodeValue.trim().length > 0) ||
+              (n.nodeType === Node.ELEMENT_NODE && n.tagName !== 'BR')
+            );
+            if (!hasRest) {
+              e.preventDefault();
+              const nextP = document.createElement('p');
+              nextP.innerHTML = '<br>';
+              blk.after(nextP);
+              this._placeCaretStart(nextP);
+              this._emitChange();
+              return;
+            }
+          }
+        }
+      }
       const block = this._currentBlock();
       if (block && /^```(\w*)$/.test((block.textContent || '').trim())) {
         e.preventDefault();
@@ -1845,4 +1912,45 @@ window.JingJiEditor = class JingJiEditor {
 
   clear() { this.setMarkdown('', { silent: true }); }
   focus() { if (this.mode === 'source') this.srcEl.focus(); else this.richEl.focus(); }
+  focusEnd() {
+    if (this.mode === 'source') {
+      this.srcEl.focus();
+      const len = this.srcEl.value.length;
+      this.srcEl.setSelectionRange(len, len);
+      return;
+    }
+    this.richEl.focus({ preventScroll: true });
+    let last = this.richEl.lastElementChild || this.richEl;
+    if (last && /^(FIGURE|PRE|HR|DIV)$/i.test(last.tagName) && !last.isContentEditable) {
+      const p = document.createElement('p');
+      p.innerHTML = '<br>';
+      this.richEl.appendChild(p);
+      last = p;
+    }
+    const r = document.createRange();
+    const children = [...last.childNodes];
+    let targetNode = null;
+    for (let i = children.length - 1; i >= 0; i--) {
+      const ch = children[i];
+      if (ch.nodeType === Node.ELEMENT_NODE && ch.tagName === 'BR') continue;
+      targetNode = ch;
+      break;
+    }
+    if (!targetNode) {
+      r.setStart(last, 0);
+    } else if (targetNode.nodeType === Node.TEXT_NODE) {
+      r.setStart(targetNode, targetNode.nodeValue.length);
+    } else if (targetNode.nodeType === Node.ELEMENT_NODE && targetNode.classList?.contains('jj-tag-chip')) {
+      if (!targetNode.nextSibling) targetNode.after(document.createElement('br'));
+      r.setStartAfter(targetNode);
+    } else {
+      r.selectNodeContents(targetNode);
+      r.collapse(false);
+    }
+    r.collapse(true);
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(r);
+    this.richEl.scrollTop = this.richEl.scrollHeight;
+  }
 };
