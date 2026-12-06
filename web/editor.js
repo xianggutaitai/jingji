@@ -247,7 +247,11 @@ window.JingJiMarkdown = (() => {
         continue;
       }
 
-      const ensureEditorTrail = h => (opts.forEditor && /contenteditable="false"[^>]*>[^<]*<\/span>$/.test(h)) ? (h + '<br/>') : h;
+      const ensureEditorTrail = h => {
+        if (!opts.forEditor || !h) return h;
+        return h
+          .replace(/(contenteditable="false"[^>]*>[^<]*<\/span>)(?=<br\/>|$)/g, '$1&nbsp;');
+      };
 
       // 引用块 >
       if (/^>\s?/.test(line)) {
@@ -361,7 +365,7 @@ window.JingJiMarkdown = (() => {
       parts.push(piece);
       prevWasTagChip = isTagChip;
     }
-    return parts.join('').replace(/\n+$/g, '');
+    return parts.join('').replace(/[ \u00a0]+(?=\n|$)/g, '').replace(/\n+$/g, '');
   }
 
   function serializeTable(tableEl) {
@@ -569,6 +573,7 @@ window.JingJiEditor = class JingJiEditor {
     this._markdownCache = '';
     this._activeSugIdx = 0;
     this._justInsertedTagChip = null;
+    this._pendingAndroidRemoveChip = null;
 
     this._buildDOM();
     this._bindEvents();
@@ -665,8 +670,20 @@ window.JingJiEditor = class JingJiEditor {
       this._emitChange();
     });
 
-    this.richEl.addEventListener('input', () => {
+    this.richEl.addEventListener('input', e => {
+      if (this._pendingAndroidRemoveChip) {
+        const pendingChip = this._pendingAndroidRemoveChip;
+        this._pendingAndroidRemoveChip = null;
+        if (this.richEl.contains(pendingChip)) {
+          this._removeTagChipNode(pendingChip);
+        }
+        this._ensureTagChipsHaveTrailingSpace();
+        this.suggestEl.hidden = true;
+        this._emitChange();
+        return;
+      }
       if (this.isComposing) return;
+      this._ensureTagChipsHaveTrailingSpace();
       this._handleLiveInput();
       this._emitChange();
     });
@@ -788,16 +805,32 @@ window.JingJiEditor = class JingJiEditor {
       const wlink = e.target.closest('.jj-wikilink');
       if (wlink && window.JingJiApp?.openByTitle) {
         window.JingJiApp.openByTitle(wlink.getAttribute('data-wikilink'));
+        return;
       }
+
+      // 点击在非标签区域时，若光标恰好落在标签胶囊紧邻边缘（offset 0 或元素节点边界），自动校准到紧随空格之后，保证光标可见且退格/打字顺畅
+      requestAnimationFrame(() => this._normalizeCaretAfterTagChip());
     });
 
-    // 兼容 Android / iOS 手机软键盘退格（手机软键盘常触发 beforeinput 而非标准 keydown Backspace）
+    this.richEl.addEventListener('touchend', e => {
+      if (e.target.closest('.jj-tag-chip, button, a')) return;
+      setTimeout(() => this._normalizeCaretAfterTagChip(), 20);
+    }, { passive: true });
+
+    // 兼容 Android / iOS 手机软键盘退格（处理 cancelable 与 Android 非 cancelable 两种输入法事件，杜绝漏删与连删两字）
     this.richEl.addEventListener('beforeinput', e => {
       if (this.isComposing) return;
       if (e.inputType !== 'deleteContentBackward' && e.inputType !== 'deleteContentForward') return;
       const sel = window.getSelection();
       if (!sel || !sel.rangeCount || !sel.isCollapsed) return;
       const r = sel.getRangeAt(0);
+      if (!e.cancelable && e.inputType === 'deleteContentBackward') {
+        const candChip = this._peekBackspaceTargetChip(r);
+        if (candChip) {
+          this._pendingAndroidRemoveChip = candChip;
+        }
+        return;
+      }
       const handled = e.inputType === 'deleteContentBackward'
         ? this._handleTagChipBackspace(r)
         : this._handleTagChipDelete(r);
@@ -818,6 +851,9 @@ window.JingJiEditor = class JingJiEditor {
     });
     this.richEl.addEventListener('keydown', e => this._onRichKeyDown(e));
     this.richEl.addEventListener('keyup', e => {
+      if (e.key === 'ArrowRight' || e.key === 'End') {
+        this._normalizeCaretAfterTagChip();
+      }
       if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Home' || e.key === 'End') {
         this._handleLiveInput();
       }
@@ -944,6 +980,100 @@ window.JingJiEditor = class JingJiEditor {
     this.richEl?.querySelectorAll('.jj-tag-chip.is-armed-delete').forEach(el => el.classList.remove('is-armed-delete'));
   }
 
+  _ensureTagChipsHaveTrailingSpace() {
+    if (!this.richEl) return;
+    this.richEl.querySelectorAll('.jj-tag-chip').forEach(chip => {
+      let next = chip.nextSibling;
+      while (next && next.nodeType === Node.TEXT_NODE && next.nodeValue === '') {
+        const empty = next;
+        next = next.nextSibling;
+        empty.remove();
+      }
+      if (!next || next.nodeType !== Node.TEXT_NODE) {
+        if (next?.nodeType === Node.ELEMENT_NODE && next.tagName === 'BR' && !next.nextSibling) {
+          next.replaceWith(document.createTextNode('\u00a0'));
+        } else {
+          chip.after(document.createTextNode('\u00a0'));
+        }
+      }
+    });
+  }
+
+  _normalizeCaretAfterTagChip() {
+    if (this.mode !== 'wysiwyg' || this.isComposing) return;
+    const sel = window.getSelection();
+    if (!sel || !sel.rangeCount || !sel.isCollapsed) return;
+    const r = sel.getRangeAt(0);
+    if (!this.richEl.contains(r.startContainer)) return;
+    this._ensureTagChipsHaveTrailingSpace();
+
+    const sc = r.startContainer;
+    const so = r.startOffset;
+
+    // 若光标落在标签胶囊紧随文本节点的第 0 位（紧贴胶囊右缘、空格之前），自动移到第 1 位（空格之后），确保光标清晰闪烁且软键盘退格可用
+    if (sc.nodeType === Node.TEXT_NODE && so === 0 && /^[ \u00a0]/.test(sc.nodeValue || '')) {
+      let prev = sc.previousSibling;
+      while (prev && prev.nodeType === Node.TEXT_NODE && prev.nodeValue === '') prev = prev.previousSibling;
+      if (prev?.nodeType === Node.ELEMENT_NODE && prev.classList.contains('jj-tag-chip')) {
+        const nr = document.createRange();
+        nr.setStart(sc, 1);
+        nr.collapse(true);
+        sel.removeAllRanges();
+        sel.addRange(nr);
+        return;
+      }
+    }
+
+    // 若光标落在元素节点层级且紧邻在标签胶囊右侧，移入胶囊右侧的空格文本节点内
+    if (sc.nodeType === Node.ELEMENT_NODE && so > 0) {
+      let idx = so - 1;
+      while (idx >= 0) {
+        const n = sc.childNodes[idx];
+        if (n?.nodeType === Node.TEXT_NODE && n.nodeValue === '') { idx--; continue; }
+        if (n?.nodeType === Node.ELEMENT_NODE && n.tagName === 'BR') { idx--; continue; }
+        break;
+      }
+      const cand = idx >= 0 ? sc.childNodes[idx] : null;
+      if (cand?.nodeType === Node.ELEMENT_NODE && cand.classList.contains('jj-tag-chip')) {
+        const tn = cand.nextSibling;
+        if (tn && tn.nodeType === Node.TEXT_NODE && tn.nodeValue.length > 0) {
+          const nr = document.createRange();
+          nr.setStart(tn, Math.min(1, tn.nodeValue.length));
+          nr.collapse(true);
+          sel.removeAllRanges();
+          sel.addRange(nr);
+        }
+      }
+    }
+  }
+
+  _peekBackspaceTargetChip(range) {
+    const sc = range.startContainer;
+    const so = range.startOffset;
+    if (sc.nodeType === Node.TEXT_NODE && so === 1 && /^[ \u00a0]/.test(sc.nodeValue)) {
+      let prev = sc.previousSibling;
+      while (prev && prev.nodeType === Node.TEXT_NODE && prev.nodeValue === '') prev = prev.previousSibling;
+      if (prev?.nodeType === Node.ELEMENT_NODE && prev.classList.contains('jj-tag-chip')) return prev;
+    }
+    if (sc.nodeType === Node.TEXT_NODE && so === 0) {
+      let prev = sc.previousSibling;
+      while (prev && prev.nodeType === Node.TEXT_NODE && prev.nodeValue === '') prev = prev.previousSibling;
+      if (prev?.nodeType === Node.ELEMENT_NODE && prev.classList.contains('jj-tag-chip')) return prev;
+    }
+    if (sc.nodeType === Node.ELEMENT_NODE && so > 0) {
+      let idx = so - 1;
+      while (idx >= 0) {
+        const node = sc.childNodes[idx];
+        if (node?.nodeType === Node.TEXT_NODE && node.nodeValue === '') { idx--; continue; }
+        if (node?.nodeType === Node.ELEMENT_NODE && node.tagName === 'BR') { idx--; continue; }
+        break;
+      }
+      const cand = idx >= 0 ? sc.childNodes[idx] : null;
+      if (cand?.nodeType === Node.ELEMENT_NODE && cand.classList.contains('jj-tag-chip')) return cand;
+    }
+    return null;
+  }
+
   _handleTagChipBackspace(range) {
     const sc = range.startContainer;
     const so = range.startOffset;
@@ -1036,10 +1166,13 @@ window.JingJiEditor = class JingJiEditor {
     const nextSib = targetChip.nextSibling;
     targetChip.remove();
 
+    this._ensureTagChipsHaveTrailingSpace();
     const nr = document.createRange();
     if (prevSib && prevSib.nodeType === Node.TEXT_NODE) {
       nr.setStart(prevSib, prevSib.nodeValue.length);
-    } else if (nextSib && nextSib.nodeType === Node.TEXT_NODE) {
+    } else if (prevSib && prevSib.nodeType === Node.ELEMENT_NODE && prevSib.classList?.contains('jj-tag-chip') && prevSib.nextSibling?.nodeType === Node.TEXT_NODE) {
+      nr.setStart(prevSib.nextSibling, Math.min(1, prevSib.nextSibling.nodeValue.length));
+    } else if (nextSib && nextSib.nodeType === Node.TEXT_NODE && nextSib.parentNode) {
       nr.setStart(nextSib, 0);
     } else if (parent) {
       const hasContent = [...parent.childNodes].some(n =>
@@ -1387,18 +1520,6 @@ window.JingJiEditor = class JingJiEditor {
 
     if (tNode.nodeType === Node.TEXT_NODE) {
       const before = tNode.nodeValue.slice(0, tOff);
-      const spaceCommit = before.match(/(^|[^A-Za-z0-9_/#])#([^\s\u00a0#，。；：！？、（）()\[\]&<>`"'.,;!?]{1,48})[ \u00a0]$/);
-      if (spaceCommit) {
-        const rawTag = spaceCommit[2];
-        const isHexColor = /^[0-9a-fA-F]{3}$|^[0-9a-fA-F]{6}$/.test(rawTag) && !/^\d+$/.test(rawTag);
-        const cleanTag = rawTag.replace(/^\/+|\/+$/g, '');
-        if (cleanTag && !isHexColor) {
-          const hashStart = tOff - rawTag.length - 2;
-          this.onPickTag?.(cleanTag);
-          this._insertTagPillAtRange(cleanTag, tNode, hashStart, tOff);
-          return;
-        }
-      }
       const tagMatch = before.match(/(^|[^A-Za-z0-9_/#])#([^\s\u00a0#\[\]]{0,32})$/);
       if (tagMatch) {
         this._showSuggestions('tag', tagMatch[2], tNode, tOff - tagMatch[2].length - 1, tOff);
@@ -1913,6 +2034,7 @@ window.JingJiEditor = class JingJiEditor {
     this._markdownCache = String(md || '');
     this.srcEl.value = this._markdownCache;
     this.richEl.innerHTML = window.JingJiMarkdown.mdToHtml(this._markdownCache, { forEditor: true });
+    this._ensureTagChipsHaveTrailingSpace();
     this._refreshEmptyState();
     this._suppressChange = false;
     if (!silent) this.onChange(this._markdownCache);

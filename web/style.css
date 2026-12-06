@@ -530,6 +530,10 @@ html[data-theme="black"] .btn:not(.ghost) { color: #0e1416; }
   stroke-width: 1.85;
   transform: translate(-0.5px, 0.5px);
 }
+.zen-submit-btn.is-icon-submit .zen-ico.is-check-ico {
+  transform: none;
+  stroke-width: 2.1;
+}
 .zen-submit-btn.is-icon-submit.is-empty {
   opacity: 0.42;
 }

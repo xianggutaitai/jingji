@@ -1750,7 +1750,9 @@ window.JingJiApp = (() => {
       rightActions.style.cssText = 'display:flex;gap:.5em;align-items:center';
       rightActions.innerHTML = `
         <button type="button" class="btn ghost tiny" data-act="cancel-edit">取消</button>
-        <button type="button" class="btn tiny" data-act="save-edit">保存</button>
+        <button type="button" class="btn zen-submit-btn is-icon-submit" data-act="save-edit" title="保存修改 (Ctrl + Enter)" aria-label="保存修改">
+          <svg class="zen-ico is-check-ico" viewBox="0 0 24 24"><path d="M20 6.5L9.5 17l-5-5"/></svg>
+        </button>
       `;
       const draftMd = inlineEditDrafts.has(n.id) ? inlineEditDrafts.get(n.id) : (n.content || '');
       inlineMemoEditor = new window.JingJiEditor({
