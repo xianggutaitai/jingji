@@ -495,18 +495,31 @@ window.JingJiCloud = (() => {
     await persistStandaloneMeta();
   }
 
+  async function countUnpushedLocalAssets() {
+    const keys = await idbGetAllKeys('assets').catch(() => []);
+    let cnt = 0;
+    for (const k of keys) {
+      const rec = await idbGet('assets', k).catch(() => null);
+      if (rec && rec.blob && !rec.uploaded) cnt++;
+    }
+    return cnt;
+  }
+
   async function inspectAccountSwitchConflict(newAuth) {
     const newScope = computeAuthScopeKey(newAuth);
     const prevOwner = await loadOwnerScope();
-    if (!prevOwner || !newScope || prevOwner === newScope) {
-      return { conflict: false, newScope, prevOwner, localNoteCount: 0 };
+    if (!newScope || (prevOwner && prevOwner === newScope)) {
+      return { conflict: false, newScope, prevOwner, localNoteCount: 0, unpushedAssetCount: 0 };
     }
     const localReal = (await idbGetAll('notes')).filter(n => n && !n.isSeed);
+    const unpushedAssetCount = await countUnpushedLocalAssets();
+    const hasPendingLocalData = (localReal.length > 0 || unpushedAssetCount > 0);
     return {
-      conflict: localReal.length > 0,
+      conflict: hasPendingLocalData,
       newScope,
-      prevOwner,
+      prevOwner: prevOwner || '__unclaimed_legacy__',
       localNoteCount: localReal.length,
+      unpushedAssetCount,
     };
   }
 
@@ -544,16 +557,18 @@ window.JingJiCloud = (() => {
   async function saveAuth(a) {
     const scopeKey = computeAuthScopeKey(a);
     const prevOwner = await loadOwnerScope();
+    const localReal = (await idbGetAll('notes')).filter(n => n && !n.isSeed);
+    const unpushedAssets = await countUnpushedLocalAssets();
+    const hasLocalData = (localReal.length > 0 || unpushedAssets > 0);
+
     runtime.auth = a;
     try { localStorage.setItem(AUTH_LS_KEY, JSON.stringify(a)); } catch { }
     await idbSet('kv', 'auth', a).catch(() => {});
-    if (!prevOwner) {
+
+    if (a.allowCrossAccountMerge === scopeKey || !hasLocalData) {
       await saveOwnerScope(scopeKey);
-    } else if (prevOwner !== scopeKey) {
-      const localReal = (await idbGetAll('notes')).filter(n => n && !n.isSeed);
-      if (localReal.length === 0 || a.allowCrossAccountMerge === scopeKey) {
-        await saveOwnerScope(scopeKey);
-      }
+    } else if (!prevOwner) {
+      await saveOwnerScope('__unclaimed_legacy__');
     }
     if (runtime.activeScopeKey !== scopeKey) {
       runtime.bootstrapped = false;
@@ -613,10 +628,11 @@ window.JingJiCloud = (() => {
     return resp;
   }
 
-  async function driveListFolder(folderId) {
+  async function driveListFolderWithSiblings(folderId) {
     const safeFid = String(folderId || '').replace(/[^A-Za-z0-9_-]/g, '');
     if (!safeFid) throw new Error('无效的云盘目录 ID');
     const map = new Map();
+    const stateFiles = [];
     let pageToken = '';
     while (true) {
       const params = new URLSearchParams({
@@ -630,13 +646,24 @@ window.JingJiCloud = (() => {
       const d = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(d?.error?.message || ('读取云盘目录失败 HTTP ' + r.status));
       for (const f of (d.files || [])) {
+        if (f.name === 'state.json') stateFiles.push(f);
         const prev = map.get(f.name);
         if (!prev || (f.modifiedTime || '') >= (prev.modifiedTime || '')) map.set(f.name, f);
       }
       if (!d.nextPageToken) break;
       pageToken = d.nextPageToken;
     }
-    return map;
+    stateFiles.sort((a, b) => {
+      const ma = a.modifiedTime || '', mb = b.modifiedTime || '';
+      if (ma !== mb) return ma < mb ? -1 : 1;
+      return String(a.id || '') < String(b.id || '') ? -1 : (String(a.id || '') > String(b.id || '') ? 1 : 0);
+    });
+    return { filesMap: map, stateFiles };
+  }
+
+  async function driveListFolder(folderId) {
+    const { filesMap } = await driveListFolderWithSiblings(folderId);
+    return filesMap;
   }
 
   async function driveGetFileMeta(fileId) {
@@ -1017,15 +1044,17 @@ window.JingJiCloud = (() => {
     };
 
     try {
-      // 账号边界硬隔离：若本机仍保留上一账号的本地笔记且未经用户明确确认迁移，严禁将旧账号数据上传至新账号云盘
+      // 账号边界硬隔离：同时核查本机笔记与尚未上传的媒体附件（含旧版无归属标记存量数据），未经确认严禁向新账号上传任何字节
       const ownerScope = await loadOwnerScope();
-      if (ownerScope && curScopeKey && ownerScope !== curScopeKey) {
-        const localReal = (await idbGetAll('notes')).filter(n => n && !n.isSeed);
-        if (localReal.length > 0 && auth.allowCrossAccountMerge !== curScopeKey) {
-          throw new Error(`检测到同步账号或目录已变更（本机仍保留原账号 ${localReal.length} 条笔记），请先在云端面板确认清空隔离或迁移合并`);
+      const localRealCheck = (await idbGetAll('notes')).filter(n => n && !n.isSeed);
+      const unpushedAssetsCnt = await countUnpushedLocalAssets();
+      const hasPendingLocalData = (localRealCheck.length > 0 || unpushedAssetsCnt > 0);
+      if (curScopeKey && (!ownerScope || ownerScope !== curScopeKey)) {
+        if (hasPendingLocalData && auth.allowCrossAccountMerge !== curScopeKey) {
+          throw new Error(
+            `检测到云盘账号或目录未确认归属（本机含 ${localRealCheck.length} 条本地笔记、${unpushedAssetsCnt} 个待上传附件），请先确认清空隔离或合并迁移`
+          );
         }
-        await saveOwnerScope(curScopeKey);
-      } else if (!ownerScope && curScopeKey) {
         await saveOwnerScope(curScopeKey);
       }
       // 手机端切回前台轻量元数据探针：若本地无未同步改动，仅校验 state.json 的 md5Checksum 是否变化
@@ -1045,8 +1074,9 @@ window.JingJiCloud = (() => {
       do {
         runtime.rerunRequested = false;
         notifyUI('正在连接 Google 云盘…');
-        const filesMap = await driveListFolder(auth.fid);
-        const stateFile = filesMap.get('state.json');
+        const { filesMap, stateFiles: initialStateFiles } = await driveListFolderWithSiblings(auth.fid);
+        const initialStateIds = new Set(initialStateFiles.map(f => f.id));
+        const stateFile = initialStateFiles.length ? initialStateFiles[initialStateFiles.length - 1] : filesMap.get('state.json');
         const initialStateSig = stateFile ? `${stateFile.md5Checksum || ''}|${stateFile.modifiedTime || ''}` : '';
         let remoteState = {};
         if (stateFile) {
@@ -1274,12 +1304,17 @@ window.JingJiCloud = (() => {
             if (lh === rh) {
               chosen = lnote;
             } else if (lh === baseH && rh !== baseH) {
-              chosen = await fetchRemoteHotNote(nid, rentry, filesMap);
-              if ((lnote.content || '') !== (chosen.content || '')) {
-                historyToRecord.push([nid, lnote]);
+              if (normMs(rentry.mt) > 0 && normMs(lnote.mt) > normMs(rentry.mt)) {
+                chosen = lnote;
+                needPush = true;
+              } else {
+                chosen = await fetchRemoteHotNote(nid, rentry, filesMap);
+                if ((lnote.content || '') !== (chosen.content || '')) {
+                  historyToRecord.push([nid, lnote]);
+                }
+                lNoteMap.set(nid, chosen);
+                batchPutEntries.push([nid, chosen]);
               }
-              lNoteMap.set(nid, chosen);
-              batchPutEntries.push([nid, chosen]);
             } else if (rh === baseH && lh !== baseH) {
               chosen = lnote;
               needPush = true;
@@ -1374,19 +1409,20 @@ window.JingJiCloud = (() => {
         if (!stateFile || stateDirtyForRemote) {
           if (stateFile && initialStateSig) {
             const latestMeta = await driveGetFileMeta(stateFile.id);
-            if (latestMeta && !latestMeta.trashed) {
-              const nowSig = `${latestMeta.md5Checksum || ''}|${latestMeta.modifiedTime || ''}`;
-              if (nowSig !== initialStateSig) {
-                runtime.rerunRequested = true;
-                notifyUI('检测到电脑端刚同步新内容，正在自动二次合并…');
-                continue;
-              }
+            const curSigCheck = (latestMeta && !latestMeta.trashed)
+              ? `${latestMeta.md5Checksum || ''}|${latestMeta.modifiedTime || ''}`
+              : '__deleted_or_replaced__';
+            if (curSigCheck !== initialStateSig) {
+              runtime.rerunRequested = true;
+              notifyUI('检测到另一端刚同步新内容，正在自动二次合并…');
+              continue;
             }
           }
-          // 写时复制（Copy-on-Write）：长正文以新文件上传，绝不在 state.json 提交前原地覆写旧正文文件
+          // 写时复制（Copy-on-Write）+ 不可变 state.json 多头乐观并发控制（First-Committer-Wins + 自动变基重合并）
           const newlyUploadedNoteFids = [];
           const supersededOldNoteFids = [];
           let stateUploadAttempted = false;
+          let upState = null;
           try {
             for (const task of pendingNoteFileUploads) {
               const up = await driveUploadMultipart(
@@ -1413,7 +1449,8 @@ window.JingJiCloud = (() => {
               hotNotes: finalHotNotes,
             };
             stateUploadAttempted = true;
-            const upState = await driveUploadMultipart(auth.fid, 'state.json', JSON.stringify(finalState), 'application/json; charset=utf-8', stateFile?.id);
+            // 以全新文件 ID 发布 state.json，绝不原地覆写另一客户端并发提交的新索引
+            upState = await driveUploadMultipart(auth.fid, 'state.json', JSON.stringify(finalState), 'application/json; charset=utf-8', null);
             finalStateFileId = upState.id || finalStateFileId;
             finalStateVerSig = `${upState.md5Checksum || ''}|${upState.modifiedTime || ''}`;
           } catch (commitErr) {
@@ -1422,34 +1459,59 @@ window.JingJiCloud = (() => {
                 await driveDeleteFile(tfid).catch(() => {});
               }
             } else if (newlyUploadedNoteFids.length) {
-              let pubState = null;
+              let refFids = null;
               let confirmedNoRemoteState = false;
               try {
-                if (stateFile?.id) {
-                  pubState = await driveDownloadJson(stateFile.id);
+                const { stateFiles: curStates } = await driveListFolderWithSiblings(auth.fid);
+                if (!curStates.length) {
+                  confirmedNoRemoteState = true;
                 } else {
-                  const curMap = await driveListFolder(auth.fid);
-                  const sfNow = curMap.get('state.json');
-                  if (sfNow?.id) pubState = await driveDownloadJson(sfNow.id);
-                  else confirmedNoRemoteState = true;
+                  refFids = new Set();
+                  for (const sfItem of curStates) {
+                    const ps = await driveDownloadJson(sfItem.id);
+                    if (ps && typeof ps === 'object') {
+                      if (ps.pack?.fileId) refFids.add(ps.pack.fileId);
+                      for (const hn of Object.values(ps.hotNotes || {})) {
+                        if (hn && hn.fileId) refFids.add(hn.fileId);
+                      }
+                    }
+                  }
                 }
               } catch {
-                pubState = null;
+                refFids = null;
               }
               if (confirmedNoRemoteState) {
                 for (const tfid of newlyUploadedNoteFids) await driveDeleteFile(tfid).catch(() => {});
-              } else if (pubState && typeof pubState === 'object') {
-                const refFids = new Set();
-                if (pubState.pack?.fileId) refFids.add(pubState.pack.fileId);
-                for (const hn of Object.values(pubState.hotNotes || {})) {
-                  if (hn && hn.fileId) refFids.add(hn.fileId);
-                }
+              } else if (refFids) {
                 for (const tfid of newlyUploadedNoteFids) {
                   if (!refFids.has(tfid)) await driveDeleteFile(tfid).catch(() => {});
                 }
               }
             }
             throw commitErr;
+          }
+
+          // 写后并发核验：枚举目录中所有非基线新 state.json，按 (modifiedTime, id) 先提交者胜出；后提交者撤回临时索引并立即基于胜出索引重合并
+          if (upState && upState.id) {
+            const postCheck = await driveListFolderWithSiblings(auth.fid).catch(() => null);
+            if (postCheck) {
+              const freshHeads = postCheck.stateFiles.filter(f => !initialStateIds.has(f.id));
+              if (freshHeads.length > 1 && freshHeads[0].id !== upState.id && midSyncRetryCount < 6) {
+                await driveDeleteFile(upState.id).catch(() => {});
+                for (const tfid of newlyUploadedNoteFids) {
+                  await driveDeleteFile(tfid).catch(() => {});
+                }
+                midSyncRetryCount++;
+                runtime.rerunRequested = true;
+                notifyUI('检测到另一设备同时提交索引，正在无损合并双方改动…');
+                continue;
+              }
+            }
+            for (const oldSid of initialStateIds) {
+              if (oldSid && oldSid !== upState.id) {
+                await driveDeleteFile(oldSid).catch(() => {});
+              }
+            }
           }
 
           for (const oldFid of supersededOldNoteFids) {
@@ -1695,6 +1757,10 @@ window.JingJiCloud = (() => {
           error: '浏览器本地持久化存储不可用，当前正文仅临时保存在内存中，刷新或关闭页面将丢失',
         }, 507);
       }
+      if (!(await loadOwnerScope())) {
+        const curBound = await loadAuth();
+        if (curBound) await saveOwnerScope(computeAuthScopeKey(curBound));
+      }
       scheduleStandaloneSync(1800);
       const allNotes = await idbGetAll('notes');
       const extraWarn = persistRes.backend === 'localStorage'
@@ -1917,6 +1983,10 @@ window.JingJiCloud = (() => {
           ephemeral: true,
           error: '当前浏览器离线数据库不可用，图片与语音附件无法持久保存（刷新页面即会丢失），请恢复浏览器存储权限后再试',
         }, 507);
+      }
+      if (!(await loadOwnerScope())) {
+        const curBound = await loadAuth();
+        if (curBound) await saveOwnerScope(computeAuthScopeKey(curBound));
       }
       scheduleStandaloneSync(1500);
       return jsonResp({ ok: true, asset: aname, url: './api/media/' + aname, size: buf.byteLength, persisted: true, storageDriver: persistAsset.backend });
@@ -2268,14 +2338,17 @@ window.JingJiCloud = (() => {
         const renderSwitchDecisionBox = async (parsedCandidate, msgEl) => {
           const sw = await inspectAccountSwitchConflict(parsedCandidate);
           if (!sw.conflict) return false;
+          const summaryParts = [];
+          if (sw.localNoteCount > 0) summaryParts.push(`<b>${sw.localNoteCount}</b> 条本地笔记`);
+          if (sw.unpushedAssetCount > 0) summaryParts.push(`<b>${sw.unpushedAssetCount}</b> 个待上传附件`);
           msgEl.innerHTML = `
             <div class="cloud-err" style="margin-top:.8em;line-height:1.65">
-              <b>⚠ 检测到切换了不同的云盘账号或同步目录</b><br/>
-              本机仍保留上一账号的 <b>${sw.localNoteCount}</b> 条本地笔记。为防止旧账号笔记误上传至新账号，请选择处理方式：
+              <b>⚠ 检测到本机存在未确认归属或原账号的离线数据</b><br/>
+              当前设备存有 ${summaryParts.join(' 与 ')}。为防止数据误上传至新绑定的云盘目录，请先确认处理方式：
               <div style="display:flex;gap:.55em;margin-top:.75em;flex-wrap:wrap">
-                <button type="button" class="btn tiny" id="btnSwitchIsolateClean">清空本机旧笔记并接入新账号（推荐）</button>
-                <button type="button" class="btn ghost tiny" id="btnSwitchApproveMerge">将旧笔记合并上传至新账号</button>
-                <button type="button" class="btn ghost tiny" id="btnSwitchAbort">取消换绑</button>
+                <button type="button" class="btn tiny" id="btnSwitchIsolateClean">清空本机旧数据并纯净接入（推荐）</button>
+                <button type="button" class="btn ghost tiny" id="btnSwitchApproveMerge">将本机数据合并上传至此云盘</button>
+                <button type="button" class="btn ghost tiny" id="btnSwitchAbort">取消绑定</button>
               </div>
             </div>
           `;
@@ -2666,6 +2739,9 @@ window.JingJiCloud = (() => {
         if (d.ok) {
           setMsg(`✓ 已发布至 ${d.pagesUrl}`);
           await renderModalContent(body);
+        } else if (d.pending) {
+          btnPub.disabled = false; btnPub.textContent = '🚀 更新站点';
+          setMsg('⏳ ' + (d.error || '代码已推送，GitHub Pages 正在后台构建部署中'));
         } else {
           btnPub.disabled = false; btnPub.textContent = '🚀 更新站点';
           setMsg('❌ 发布失败：' + (d.error || '请检查网络'));
