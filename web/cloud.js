@@ -15,10 +15,26 @@ window.JingJiCloud = (() => {
   const DB_NAME = 'jingji-cloud-v1';
   const DB_VERSION = 1;
   const AUTH_LS_KEY = 'jingji.cloud.auth.v1';
+  const OWNER_SCOPE_LS_KEY = 'jingji.cloud.owner_scope.v1';
   const OAUTH_TOKEN_URL = 'https://oauth2.googleapis.com/token';
   const DRIVE_API_BASE = 'https://www.googleapis.com/drive/v3';
   const DRIVE_UPLOAD_BASE = 'https://www.googleapis.com/upload/drive/v3';
   const HOT_INLINE_LIMIT = 12288;
+  const MAX_BLOB_URL_CACHE = 120;
+  const SAFE_MEDIA_MIMES = {
+    'image/png': '.png',
+    'image/jpeg': '.jpg',
+    'image/jpg': '.jpg',
+    'image/webp': '.webp',
+    'image/gif': '.gif',
+    'image/svg+xml': '.svg',
+    'audio/mp4': '.m4a',
+    'audio/x-m4a': '.m4a',
+    'audio/mpeg': '.mp3',
+    'audio/wav': '.wav',
+    'audio/ogg': '.ogg',
+    'audio/webm': '.webm',
+  };
 
   const DEFAULT_FOLDERS = [
     { id: 'inbox', name: '收件箱', icon: '📥', order: 10, mt: 1000, deleted: false },
@@ -53,10 +69,11 @@ window.JingJiCloud = (() => {
     return `${d.getMonth() + 1}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
   }
 
-  /* ══════════════════════ IndexedDB 高吞吐批量存储层（含 localStorage 备用持久化与内存态显式告警） ══════════════════════ */
+  /* ══════════════════════ IndexedDB 高吞吐批量存储层（含 localStorage 备用持久化、自动恢复迁移与内存态显式告警） ══════════════════════ */
   const LS_FALLBACK_PREFIX = 'jingji.idb_fallback.v1.';
   const PERSISTED_MEM_STORES = ['kv', 'notes', 'folders', 'history'];
   let lsFallbackHydrated = false;
+  let lsMigrationDone = false;
 
   function hydrateMemFromLocalStorageOnce() {
     if (lsFallbackHydrated) return;
@@ -85,6 +102,74 @@ window.JingJiCloud = (() => {
       return true;
     } catch {
       return false;
+    }
+  }
+
+  async function migrateLocalStorageFallbackToIDB(db) {
+    if (!db || lsMigrationDone) return;
+    lsMigrationDone = true;
+    let hasAnyFallback = false;
+    const pendingByStore = {};
+    try {
+      if (typeof localStorage === 'undefined') return;
+      for (const s of PERSISTED_MEM_STORES) {
+        const raw = localStorage.getItem(LS_FALLBACK_PREFIX + s);
+        if (!raw) continue;
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object' && Object.keys(parsed).length > 0) {
+          pendingByStore[s] = parsed;
+          hasAnyFallback = true;
+        } else {
+          localStorage.removeItem(LS_FALLBACK_PREFIX + s);
+        }
+      }
+    } catch {
+      return;
+    }
+    if (!hasAnyFallback) return;
+
+    let migratedNotesOrFolders = false;
+    for (const [s, mapObj] of Object.entries(pendingByStore)) {
+      try {
+        await new Promise((res, rej) => {
+          const tx = db.transaction(s, 'readwrite');
+          const os = tx.objectStore(s);
+          for (const [k, v] of Object.entries(mapObj)) {
+            const gReq = os.get(k);
+            gReq.onsuccess = () => {
+              const ex = gReq.result;
+              if (s === 'notes' || s === 'folders') {
+                if (!ex || normMs(v?.mt) >= normMs(ex?.mt)) {
+                  os.put(v, k);
+                  migratedNotesOrFolders = true;
+                }
+              } else if (s === 'history' && Array.isArray(v)) {
+                const prevArr = Array.isArray(ex) ? ex : [];
+                const seenVids = new Set();
+                const mergedArr = [];
+                for (const item of [...v, ...prevArr]) {
+                  const vid = item?.versionId || `${item?.mt || 0}`;
+                  if (!seenVids.has(vid)) {
+                    seenVids.add(vid);
+                    mergedArr.push(item);
+                  }
+                }
+                os.put(mergedArr.slice(0, 25), k);
+              } else if (ex === undefined || k === 'auth' || k === 'ownerScope') {
+                os.put(v, k);
+              }
+            };
+          }
+          tx.oncomplete = () => res();
+          tx.onerror = () => rej(tx.error);
+        });
+        try { localStorage.removeItem(LS_FALLBACK_PREFIX + s); } catch { }
+        memDB[s]?.clear();
+      } catch { }
+    }
+
+    if (migratedNotesOrFolders) {
+      runtime.localDirty = true;
     }
   }
 
@@ -119,7 +204,19 @@ window.JingJiCloud = (() => {
             if (!db.objectStoreNames.contains(s)) db.createObjectStore(s);
           }
         };
-        req.onsuccess = () => { clearTimeout(timer); if (!settled) { settled = true; resolve(req.result); } };
+        req.onsuccess = async () => {
+          clearTimeout(timer);
+          if (!settled) {
+            settled = true;
+            const db = req.result;
+            db.onversionchange = () => {
+              try { db.close(); } catch { }
+              dbInst = null;
+            };
+            await migrateLocalStorageFallbackToIDB(db);
+            resolve(db);
+          }
+        };
         req.onerror = req.onblocked = () => { clearTimeout(timer); fallbackToMem(); };
       } catch {
         clearTimeout(timer);
@@ -140,10 +237,9 @@ window.JingJiCloud = (() => {
   }
 
   async function idbSet(store, key, val) {
-    memDB[store]?.set(key, val);
     const db = await openDB();
     if (!db) {
-      const okLs = flushMemStoreToLocalStorage(store);
+      const okLs = flushMemStoreWithPatch(store, [[key, val]], []);
       return { persisted: okLs, backend: okLs ? 'localStorage' : 'memory' };
     }
     await new Promise((res, rej) => {
@@ -155,12 +251,16 @@ window.JingJiCloud = (() => {
     return { persisted: true, backend: 'idb' };
   }
 
-  async function idbBulkPut(store, entries, deleteKeys = []) {
+  function flushMemStoreWithPatch(store, entries = [], deleteKeys = []) {
     for (const [k, v] of entries) memDB[store]?.set(k, v);
     for (const k of deleteKeys) memDB[store]?.delete(k);
+    return flushMemStoreToLocalStorage(store);
+  }
+
+  async function idbBulkPut(store, entries, deleteKeys = []) {
     const db = await openDB();
     if (!db) {
-      const okLs = flushMemStoreToLocalStorage(store);
+      const okLs = flushMemStoreWithPatch(store, entries, deleteKeys);
       return { persisted: okLs, backend: okLs ? 'localStorage' : 'memory' };
     }
     if (!entries.length && !deleteKeys.length) return { persisted: true, backend: 'idb' };
@@ -176,15 +276,29 @@ window.JingJiCloud = (() => {
   }
 
   async function idbDel(store, key) {
-    memDB[store]?.delete(key);
     const db = await openDB();
     if (!db) {
-      flushMemStoreToLocalStorage(store);
+      flushMemStoreWithPatch(store, [], [key]);
       return;
     }
     return new Promise((res, rej) => {
       const tx = db.transaction(store, 'readwrite');
       tx.objectStore(store).delete(key);
+      tx.oncomplete = () => res();
+      tx.onerror = () => rej(tx.error);
+    });
+  }
+
+  async function idbClearStore(store) {
+    memDB[store]?.clear();
+    try {
+      if (typeof localStorage !== 'undefined') localStorage.removeItem(LS_FALLBACK_PREFIX + store);
+    } catch { }
+    const db = await openDB();
+    if (!db) return;
+    await new Promise((res, rej) => {
+      const tx = db.transaction(store, 'readwrite');
+      tx.objectStore(store).clear();
       tx.oncomplete = () => res();
       tx.onerror = () => rej(tx.error);
     });
@@ -220,14 +334,23 @@ window.JingJiCloud = (() => {
     return sha256Hex24Bytes(new TextEncoder().encode(str));
   }
 
-  async function gunzipJson(arrayBuffer) {
+  async function gunzipPackWithHash(arrayBuffer) {
     try {
       const stream = new Blob([arrayBuffer]).stream().pipeThrough(new DecompressionStream('gzip'));
-      const txt = await new Response(stream).text();
-      return JSON.parse(txt);
+      const rawBuf = await new Response(stream).arrayBuffer();
+      const rawHash = await sha256Hex24Bytes(rawBuf);
+      const txt = new TextDecoder('utf-8').decode(rawBuf);
+      return { data: JSON.parse(txt), rawHash };
     } catch (e) {
       throw new Error('云端压缩笔记包校验失败，已保护本地数据，请稍后重试');
     }
+  }
+
+  function canonicalJsonStr(val) {
+    if (val === null || typeof val !== 'object') return JSON.stringify(val);
+    if (Array.isArray(val)) return '[' + val.map(canonicalJsonStr).join(',') + ']';
+    const keys = Object.keys(val).sort();
+    return '{' + keys.map(k => JSON.stringify(k) + ':' + canonicalJsonStr(val[k])).join(',') + '}';
   }
 
   function extractInlineTags(mdText) {
@@ -311,7 +434,81 @@ window.JingJiCloud = (() => {
     syncTimer: null,
     rerunRequested: false,
     bootstrapped: false,
+    activeScopeKey: '',
+    pendingSwitchAuth: null,
   };
+
+  function computeAuthScopeKey(a) {
+    if (!a || !a.cid || !a.fid) return '';
+    const ident = String(a.em || '').trim().toLowerCase() || String(a.rt || '').trim().slice(0, 16);
+    return `${String(a.cid).trim()}|${String(a.fid).trim()}|${ident}`;
+  }
+
+  async function loadOwnerScope() {
+    let s = '';
+    try {
+      if (typeof localStorage !== 'undefined') s = localStorage.getItem(OWNER_SCOPE_LS_KEY) || '';
+    } catch { }
+    if (!s) {
+      const kvVal = await idbGet('kv', 'ownerScope').catch(() => '');
+      if (typeof kvVal === 'string') s = kvVal;
+    }
+    return s;
+  }
+
+  async function saveOwnerScope(scopeKey) {
+    if (!scopeKey) return;
+    try {
+      if (typeof localStorage !== 'undefined') localStorage.setItem(OWNER_SCOPE_LS_KEY, scopeKey);
+    } catch { }
+    await idbSet('kv', 'ownerScope', scopeKey).catch(() => {});
+  }
+
+  function resetRuntimeSyncState(scopeKey = '') {
+    runtime.activeScopeKey = scopeKey;
+    runtime.cachedPackHash = '';
+    runtime.packHashesMap = {};
+    runtime.baseHashes = {};
+    runtime.tombstones = {};
+    runtime.remoteAssetsIndex = {};
+    runtime.lastSyncAt = 0;
+    runtime.syncedNotes = 0;
+    runtime.syncedAssets = 0;
+    runtime.lastStateFileId = '';
+    runtime.lastStateVerSig = '';
+    runtime.localDirty = false;
+  }
+
+  async function wipeLocalLibraryForNewAccount(newScopeKey) {
+    for (const u of assetBlobUrls.values()) {
+      try { URL.revokeObjectURL(u); } catch { }
+    }
+    assetBlobUrls.clear();
+    await idbClearStore('notes');
+    await idbClearStore('folders');
+    await idbClearStore('assets');
+    await idbClearStore('history');
+    for (const f of DEFAULT_FOLDERS) await idbSet('folders', f.id, f);
+    resetRuntimeSyncState(newScopeKey);
+    runtime.bootstrapped = true;
+    await saveOwnerScope(newScopeKey);
+    await persistStandaloneMeta();
+  }
+
+  async function inspectAccountSwitchConflict(newAuth) {
+    const newScope = computeAuthScopeKey(newAuth);
+    const prevOwner = await loadOwnerScope();
+    if (!prevOwner || !newScope || prevOwner === newScope) {
+      return { conflict: false, newScope, prevOwner, localNoteCount: 0 };
+    }
+    const localReal = (await idbGetAll('notes')).filter(n => n && !n.isSeed);
+    return {
+      conflict: localReal.length > 0,
+      newScope,
+      prevOwner,
+      localNoteCount: localReal.length,
+    };
+  }
 
   function parsePairCode(input) {
     const rawStr = String(input || '').trim();
@@ -328,7 +525,7 @@ window.JingJiCloud = (() => {
       for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
       decoded = new TextDecoder('utf-8').decode(bytes);
     } catch {
-      throw new Error('配对码格式无效，请在电脑端静记「☁ 已同步」中重新复制或扫码');
+      throw new Error('配对码格式无效，请在电脑端无念「☁ 已同步」中重新复制或扫码');
     }
     const j = JSON.parse(decoded);
     if (!j.cid || !j.cs || !j.rt || !j.fid) throw new Error('配对码缺少必要授权字段');
@@ -345,13 +542,28 @@ window.JingJiCloud = (() => {
   }
 
   async function saveAuth(a) {
+    const scopeKey = computeAuthScopeKey(a);
+    const prevOwner = await loadOwnerScope();
     runtime.auth = a;
     try { localStorage.setItem(AUTH_LS_KEY, JSON.stringify(a)); } catch { }
     await idbSet('kv', 'auth', a).catch(() => {});
+    if (!prevOwner) {
+      await saveOwnerScope(scopeKey);
+    } else if (prevOwner !== scopeKey) {
+      const localReal = (await idbGetAll('notes')).filter(n => n && !n.isSeed);
+      if (localReal.length === 0 || a.allowCrossAccountMerge === scopeKey) {
+        await saveOwnerScope(scopeKey);
+      }
+    }
+    if (runtime.activeScopeKey !== scopeKey) {
+      runtime.bootstrapped = false;
+      await ensureStandaloneMetaLoaded(scopeKey);
+    }
     try { navigator.storage?.persist?.(); } catch { }
   }
 
   async function clearAuth() {
+    clearTimeout(runtime.syncTimer);
     runtime.auth = null;
     try { localStorage.removeItem(AUTH_LS_KEY); } catch { }
     await idbDel('kv', 'auth').catch(() => {});
@@ -471,9 +683,27 @@ window.JingJiCloud = (() => {
     return d;
   }
 
-  async function ensureStandaloneMetaLoaded() {
-    if (runtime.bootstrapped) return;
-    const meta = await idbGet('kv', 'syncMeta').catch(() => null);
+  async function driveDeleteFile(fileId) {
+    if (!fileId) return;
+    const r = await driveFetch(`${DRIVE_API_BASE}/files/${encodeURIComponent(fileId)}`, { method: 'DELETE' }, true, 20000);
+    if (!r.ok && r.status !== 404) {
+      throw new Error('清理云盘旧文件失败 HTTP ' + r.status);
+    }
+  }
+
+  async function ensureStandaloneMetaLoaded(explicitScope = '') {
+    const curAuth = runtime.auth || await loadAuth();
+    const scopeKey = explicitScope || computeAuthScopeKey(curAuth);
+    if (runtime.bootstrapped && runtime.activeScopeKey === scopeKey) return;
+    resetRuntimeSyncState(scopeKey);
+    const scopedKey = scopeKey ? `syncMeta:${scopeKey}` : 'syncMeta';
+    let meta = await idbGet('kv', scopedKey).catch(() => null);
+    if (!meta && scopeKey) {
+      const ownerScope = await loadOwnerScope();
+      if (!ownerScope || ownerScope === scopeKey) {
+        meta = await idbGet('kv', 'syncMeta').catch(() => null);
+      }
+    }
     if (meta) {
       runtime.cachedPackHash = meta.cachedPackHash || '';
       runtime.packHashesMap = meta.packHashesMap || {};
@@ -495,7 +725,8 @@ window.JingJiCloud = (() => {
   }
 
   async function persistStandaloneMeta() {
-    await idbSet('kv', 'syncMeta', {
+    const scopeKey = runtime.activeScopeKey || computeAuthScopeKey(runtime.auth);
+    const payload = {
       cachedPackHash: runtime.cachedPackHash,
       packHashesMap: runtime.packHashesMap,
       baseHashes: runtime.baseHashes,
@@ -507,7 +738,8 @@ window.JingJiCloud = (() => {
       lastStateFileId: runtime.lastStateFileId || '',
       lastStateVerSig: runtime.lastStateVerSig || '',
       localDirty: !!runtime.localDirty,
-    });
+    };
+    await idbSet('kv', scopeKey ? `syncMeta:${scopeKey}` : 'syncMeta', payload);
   }
 
   function normalizeNoteRecord(nid, raw) {
@@ -651,7 +883,22 @@ window.JingJiCloud = (() => {
 
   function getOrCreateAssetBlobUrl(aname, blob) {
     const key = String(aname || '').toLowerCase();
-    if (assetBlobUrls.has(key)) return assetBlobUrls.get(key);
+    if (assetBlobUrls.has(key)) {
+      const existingUrl = assetBlobUrls.get(key);
+      assetBlobUrls.delete(key);
+      assetBlobUrls.set(key, existingUrl);
+      return existingUrl;
+    }
+    if (assetBlobUrls.size >= MAX_BLOB_URL_CACHE) {
+      for (const [oldKey, oldUrl] of assetBlobUrls.entries()) {
+        if (assetBlobUrls.size < MAX_BLOB_URL_CACHE) break;
+        const inDom = typeof document !== 'undefined' && document.querySelector?.(`img[data-asset="${oldKey}"], audio[data-asset="${oldKey}"]`);
+        if (!inDom) {
+          try { URL.revokeObjectURL(oldUrl); } catch { }
+          assetBlobUrls.delete(oldKey);
+        }
+      }
+    }
     const u = URL.createObjectURL(blob);
     assetBlobUrls.set(key, u);
     return u;
@@ -756,9 +1003,10 @@ window.JingJiCloud = (() => {
 
   /* ══════════════════════ 手机端 v3 分包 + 热区双向合并主流程 ══════════════════════ */
   async function syncStandaloneWithDrive({ silent = false, probeOnlyIfClean = false } = {}) {
-    await ensureStandaloneMetaLoaded();
     const auth = await loadAuth();
     if (!auth) return { ok: false, reason: '尚未连接 Google 云盘' };
+    const curScopeKey = computeAuthScopeKey(auth);
+    await ensureStandaloneMetaLoaded(curScopeKey);
     if (runtime.syncing) { runtime.rerunRequested = true; return { ok: true, queued: true }; }
 
     runtime.syncing = true;
@@ -769,6 +1017,17 @@ window.JingJiCloud = (() => {
     };
 
     try {
+      // 账号边界硬隔离：若本机仍保留上一账号的本地笔记且未经用户明确确认迁移，严禁将旧账号数据上传至新账号云盘
+      const ownerScope = await loadOwnerScope();
+      if (ownerScope && curScopeKey && ownerScope !== curScopeKey) {
+        const localReal = (await idbGetAll('notes')).filter(n => n && !n.isSeed);
+        if (localReal.length > 0 && auth.allowCrossAccountMerge !== curScopeKey) {
+          throw new Error(`检测到同步账号或目录已变更（本机仍保留原账号 ${localReal.length} 条笔记），请先在云端面板确认清空隔离或迁移合并`);
+        }
+        await saveOwnerScope(curScopeKey);
+      } else if (!ownerScope && curScopeKey) {
+        await saveOwnerScope(curScopeKey);
+      }
       // 手机端切回前台轻量元数据探针：若本地无未同步改动，仅校验 state.json 的 md5Checksum 是否变化
       if (probeOnlyIfClean && !runtime.localDirty && !runtime.lastError && runtime.lastStateFileId && runtime.lastStateVerSig) {
         const probeMeta = await driveGetFileMeta(runtime.lastStateFileId).catch(() => null);
@@ -844,19 +1103,46 @@ window.JingJiCloud = (() => {
           if (t > cutoff) mergedTombs[nid] = t;
         }
 
-        // 4. 若云端基线包 `notes.pack.gz` 有更新，单次下载并批量合入 IndexedDB
+        // 4. 若云端基线包 `notes.pack.gz` 有更新，单次下载、校验完整哈希与条数后批量合入 IndexedDB
         const packMeta = remoteState.pack || {};
         let freshPackNotes = null;
         if (packMeta.hash && packMeta.hash !== runtime.cachedPackHash) {
           const packFid = packMeta.fileId || filesMap.get('notes.pack.gz')?.id;
-          if (packFid) {
+          const hasExpectedCnt = ('count' in packMeta && packMeta.count !== null && packMeta.count !== undefined);
+          const expectedCnt = hasExpectedCnt ? Number(packMeta.count || 0) : null;
+          if (!packFid) {
+            if (expectedCnt && expectedCnt > 0) {
+              throw new Error(`云端基线分包文件缺失（声明 ${expectedCnt} 条），已中止合并以保护本地笔记`);
+            }
+          } else {
             notifyUI(`正在高速下载压缩笔记库 (${packMeta.count || ''} 条)…`);
             const gzBuf = await driveDownloadArrayBuffer(packFid);
-            const unpacked = await gunzipJson(gzBuf);
-            freshPackNotes = unpacked.notes || unpacked || {};
-            if (Number(packMeta.count || 0) > 0 && Object.keys(freshPackNotes).length === 0) {
-              throw new Error('云端基线分包返回空数据，已中止覆盖以保护本地笔记');
+            const { data: unpacked, rawHash } = await gunzipPackWithHash(gzBuf);
+            if (!unpacked || typeof unpacked !== 'object' || Array.isArray(unpacked)) {
+              throw new Error('云端基线分包顶层结构异常，已中止合并以保护本地数据');
             }
+            const candNotes = ('notes' in unpacked) ? unpacked.notes : unpacked;
+            if (!candNotes || typeof candNotes !== 'object' || Array.isArray(candNotes)) {
+              throw new Error('云端基线分包条目结构异常，已中止合并以保护本地数据');
+            }
+            for (const v of Object.values(candNotes)) {
+              if (!v || typeof v !== 'object' || Array.isArray(v)) {
+                throw new Error('云端基线分包内存在损坏条目，已中止合并');
+              }
+            }
+            const actualCnt = Object.keys(candNotes).length;
+            if (expectedCnt !== null && actualCnt !== expectedCnt) {
+              throw new Error(`云端基线分包条数不匹配（声明 ${expectedCnt} 条，实际 ${actualCnt} 条），已中止合并`);
+            }
+            let hashMatched = (rawHash === packMeta.hash);
+            if (!hashMatched) {
+              const canonHash = await sha256Hex24Str(canonicalJsonStr({ version: unpacked.version ?? 3, notes: candNotes }));
+              hashMatched = (canonHash === packMeta.hash);
+            }
+            if (!hashMatched) {
+              throw new Error(`云端基线分包哈希校验不匹配（预期 ${packMeta.hash}，实际 ${rawHash}），已拒绝合并`);
+            }
+            freshPackNotes = candNotes;
           }
         }
 
@@ -1097,29 +1383,78 @@ window.JingJiCloud = (() => {
               }
             }
           }
-          for (const task of pendingNoteFileUploads) {
-            const up = await driveUploadMultipart(
-              auth.fid, task.fileName,
-              JSON.stringify({ id: task.nid, title: task.noteObj.title || '', content: task.noteObj.content || '', mt: normMs(task.noteObj.mt), hash: task.entry.hash }),
-              'application/json; charset=utf-8', task.existingId
-            );
-            filesMap.set(task.fileName, up);
-            task.entry.fileId = up.id;
+          // 写时复制（Copy-on-Write）：长正文以新文件上传，绝不在 state.json 提交前原地覆写旧正文文件
+          const newlyUploadedNoteFids = [];
+          const supersededOldNoteFids = [];
+          let stateUploadAttempted = false;
+          try {
+            for (const task of pendingNoteFileUploads) {
+              const up = await driveUploadMultipart(
+                auth.fid, task.fileName,
+                JSON.stringify({ id: task.nid, title: task.noteObj.title || '', content: task.noteObj.content || '', mt: normMs(task.noteObj.mt), hash: task.entry.hash }),
+                'application/json; charset=utf-8', null
+              );
+              newlyUploadedNoteFids.push(up.id);
+              if (task.existingId && task.existingId !== up.id) {
+                supersededOldNoteFids.push(task.existingId);
+              }
+              filesMap.set(task.fileName, up);
+              task.entry.fileId = up.id;
+            }
+            notifyUI('正在更新云端热区索引…');
+            const finalState = {
+              version: 3,
+              app: 'jingji',
+              updatedAt: Date.now(),
+              folders: mergedFolders,
+              deletedNotes: mergedTombs,
+              assetsIndex: remoteAssetsIdx,
+              pack: packMeta,
+              hotNotes: finalHotNotes,
+            };
+            stateUploadAttempted = true;
+            const upState = await driveUploadMultipart(auth.fid, 'state.json', JSON.stringify(finalState), 'application/json; charset=utf-8', stateFile?.id);
+            finalStateFileId = upState.id || finalStateFileId;
+            finalStateVerSig = `${upState.md5Checksum || ''}|${upState.modifiedTime || ''}`;
+          } catch (commitErr) {
+            if (!stateUploadAttempted) {
+              for (const tfid of newlyUploadedNoteFids) {
+                await driveDeleteFile(tfid).catch(() => {});
+              }
+            } else if (newlyUploadedNoteFids.length) {
+              let pubState = null;
+              let confirmedNoRemoteState = false;
+              try {
+                if (stateFile?.id) {
+                  pubState = await driveDownloadJson(stateFile.id);
+                } else {
+                  const curMap = await driveListFolder(auth.fid);
+                  const sfNow = curMap.get('state.json');
+                  if (sfNow?.id) pubState = await driveDownloadJson(sfNow.id);
+                  else confirmedNoRemoteState = true;
+                }
+              } catch {
+                pubState = null;
+              }
+              if (confirmedNoRemoteState) {
+                for (const tfid of newlyUploadedNoteFids) await driveDeleteFile(tfid).catch(() => {});
+              } else if (pubState && typeof pubState === 'object') {
+                const refFids = new Set();
+                if (pubState.pack?.fileId) refFids.add(pubState.pack.fileId);
+                for (const hn of Object.values(pubState.hotNotes || {})) {
+                  if (hn && hn.fileId) refFids.add(hn.fileId);
+                }
+                for (const tfid of newlyUploadedNoteFids) {
+                  if (!refFids.has(tfid)) await driveDeleteFile(tfid).catch(() => {});
+                }
+              }
+            }
+            throw commitErr;
           }
-          notifyUI('正在更新云端热区索引…');
-          const finalState = {
-            version: 3,
-            app: 'jingji',
-            updatedAt: Date.now(),
-            folders: mergedFolders,
-            deletedNotes: mergedTombs,
-            assetsIndex: remoteAssetsIdx,
-            pack: packMeta,
-            hotNotes: finalHotNotes,
-          };
-          const upState = await driveUploadMultipart(auth.fid, 'state.json', JSON.stringify(finalState), 'application/json; charset=utf-8', stateFile?.id);
-          finalStateFileId = upState.id || finalStateFileId;
-          finalStateVerSig = `${upState.md5Checksum || ''}|${upState.modifiedTime || ''}`;
+
+          for (const oldFid of supersededOldNoteFids) {
+            await driveDeleteFile(oldFid).catch(() => {});
+          }
         }
 
         // 若上传 state.json 的短暂窗口内用户恰好又保存了某条即将被写入的笔记，拒绝旧远端覆盖该条并排入下一轮同步
@@ -1463,7 +1798,7 @@ window.JingJiCloud = (() => {
         if (!prev || !Array.isArray(prev.tags)) continue;
         if (!prev.tags.some(t => t === targetTag || t.startsWith(prefix))) continue;
 
-        await recordNoteHistoryLocal(prev);
+        await recordNoteHistoryLocal(prev.id, prev);
         const note = { ...prev };
         const kept = note.tags.filter(t => t !== targetTag && !t.startsWith(prefix));
         const stripped = stripFromMd(note.content || '');
@@ -1564,16 +1899,27 @@ window.JingJiCloud = (() => {
 
     if (path === '/api/media' && method === 'POST') {
       let blob = options?.body;
-      if (!(blob instanceof Blob)) blob = new Blob([blob], { type: options?.headers?.['Content-Type'] || 'image/png' });
+      const reqMime = String(options?.headers?.['Content-Type'] || options?.headers?.['content-type'] || blob?.type || 'image/png').split(';')[0].trim().toLowerCase();
+      if (!SAFE_MEDIA_MIMES[reqMime]) {
+        return jsonResp({ ok: false, error: '不支持的附件媒体格式：' + reqMime }, 415);
+      }
+      if (!(blob instanceof Blob)) blob = new Blob([blob], { type: reqMime });
       const buf = await blob.arrayBuffer();
       const h = await sha256Hex24Bytes(buf);
-      const mime = blob.type || 'image/png';
-      const extMap = { 'image/png': '.png', 'image/jpeg': '.jpg', 'image/webp': '.webp', 'image/gif': '.gif', 'audio/mp4': '.m4a', 'audio/mpeg': '.mp3' };
-      const ext = extMap[mime] || '.png';
+      const ext = SAFE_MEDIA_MIMES[reqMime];
       const aname = h + ext;
-      await idbSet('assets', aname, { blob: new Blob([buf], { type: mime }), mime, size: buf.byteLength, uploaded: false });
+      const persistAsset = await idbSet('assets', aname, { blob: new Blob([buf], { type: reqMime }), mime: reqMime, size: buf.byteLength, uploaded: false });
+      if (!persistAsset.persisted) {
+        memDB.assets?.delete(aname);
+        return jsonResp({
+          ok: false,
+          persisted: false,
+          ephemeral: true,
+          error: '当前浏览器离线数据库不可用，图片与语音附件无法持久保存（刷新页面即会丢失），请恢复浏览器存储权限后再试',
+        }, 507);
+      }
       scheduleStandaloneSync(1500);
-      return jsonResp({ ok: true, asset: aname, url: './api/media/' + aname, size: buf.byteLength });
+      return jsonResp({ ok: true, asset: aname, url: './api/media/' + aname, size: buf.byteLength, persisted: true, storageDriver: persistAsset.backend });
     }
 
     if (path === '/api/settings' && method === 'POST') {
@@ -1637,8 +1983,17 @@ window.JingJiCloud = (() => {
       if (mPair) {
         try {
           const parsed = parsePairCode(mPair[1]);
-          await saveAuth(parsed);
           history.replaceState(null, '', window.location.pathname + window.location.search);
+          const swInfo = await inspectAccountSwitchConflict(parsed);
+          if (swInfo.conflict) {
+            runtime.pendingSwitchAuth = parsed;
+            setTimeout(async () => {
+              await openModal();
+              window.JingJiToast?.show?.(`检测到切换云盘账号，请先确认本机原账号 ${swInfo.localNoteCount} 条笔记的处理方式`, 4500);
+            }, 180);
+            return;
+          }
+          await saveAuth(parsed);
           setTimeout(async () => {
             const syncRes = await syncStandaloneWithDrive({ silent: true });
             await window.JingJiApp?.reloadDataSilently?.();
@@ -1910,10 +2265,67 @@ window.JingJiCloud = (() => {
             b.disabled = false; b.textContent = '导出本机备份';
           }
         };
+        const renderSwitchDecisionBox = async (parsedCandidate, msgEl) => {
+          const sw = await inspectAccountSwitchConflict(parsedCandidate);
+          if (!sw.conflict) return false;
+          msgEl.innerHTML = `
+            <div class="cloud-err" style="margin-top:.8em;line-height:1.65">
+              <b>⚠ 检测到切换了不同的云盘账号或同步目录</b><br/>
+              本机仍保留上一账号的 <b>${sw.localNoteCount}</b> 条本地笔记。为防止旧账号笔记误上传至新账号，请选择处理方式：
+              <div style="display:flex;gap:.55em;margin-top:.75em;flex-wrap:wrap">
+                <button type="button" class="btn tiny" id="btnSwitchIsolateClean">清空本机旧笔记并接入新账号（推荐）</button>
+                <button type="button" class="btn ghost tiny" id="btnSwitchApproveMerge">将旧笔记合并上传至新账号</button>
+                <button type="button" class="btn ghost tiny" id="btnSwitchAbort">取消换绑</button>
+              </div>
+            </div>
+          `;
+          msgEl.querySelector('#btnSwitchIsolateClean').onclick = async () => {
+            msgEl.textContent = '正在清空本机旧账号缓存并同步新账号…';
+            try {
+              runtime.pendingSwitchAuth = null;
+              await wipeLocalLibraryForNewAccount(sw.newScope);
+              await saveAuth(parsedCandidate);
+              await syncStandaloneWithDrive({ silent: false });
+              await window.JingJiApp?.reloadDataSilently?.();
+              await renderModalContent(body);
+            } catch (err) {
+              await clearAuth();
+              msgEl.textContent = '❌ ' + (err.message || err);
+            }
+          };
+          msgEl.querySelector('#btnSwitchApproveMerge').onclick = async () => {
+            msgEl.textContent = '正在将本机笔记迁移合并至新云盘账号…';
+            try {
+              runtime.pendingSwitchAuth = null;
+              const approved = { ...parsedCandidate, allowCrossAccountMerge: sw.newScope };
+              await saveOwnerScope(sw.newScope);
+              await saveAuth(approved);
+              await syncStandaloneWithDrive({ silent: false });
+              await window.JingJiApp?.reloadDataSilently?.();
+              await renderModalContent(body);
+            } catch (err) {
+              await clearAuth();
+              msgEl.textContent = '❌ ' + (err.message || err);
+            }
+          };
+          msgEl.querySelector('#btnSwitchAbort').onclick = () => {
+            runtime.pendingSwitchAuth = null;
+            msgEl.textContent = '已取消切换账号绑定，本机原有笔记未变动。';
+          };
+          return true;
+        };
+
+        if (runtime.pendingSwitchAuth) {
+          await renderSwitchDecisionBox(runtime.pendingSwitchAuth, body.querySelector('#pairMsg'));
+        }
+
         body.querySelector('#btnBindPair').onclick = async () => {
           const msgEl = body.querySelector('#pairMsg');
           try {
             const parsed = parsePairCode(body.querySelector('#inpPairCode').value);
+            if (await renderSwitchDecisionBox(parsed, msgEl)) {
+              return;
+            }
             msgEl.textContent = '正在连接 Google 云盘高速拉取笔记库…';
             await saveAuth(parsed);
             await syncStandaloneWithDrive({ silent: false });
@@ -2004,6 +2416,9 @@ window.JingJiCloud = (() => {
           </div>
           <div id="pcSnapListBox" class="snap-list-box" hidden></div>
           <div id="pcOrphanMediaBox" class="snap-list-box" hidden></div>
+          <p class="muted" style="font-size:.8em;margin:.75em 0 0;line-height:1.6">
+            快照说明：本地自动快照（启动及后台每 12 小时巡检）保存全部笔记正文、标签、文件夹与删除记录以供秒级回档；如需连同图片/语音原件完整打包归档，请使用左下角「导出备份」。本机「断开账号」会同步擦除本地配置与备份中的令牌（如需全局吊销授权可前往 Google 账号安全中心）。
+          </p>
         ` : `
           <p class="muted" style="margin:.8em 0;line-height:1.7">
             采用零服务器 Google Drive 冷热分包架构，在云盘建立全新独立的 <b>「静记同步库」</b>，与静读书库完全隔离。
@@ -2017,6 +2432,9 @@ window.JingJiCloud = (() => {
           </div>
           <div id="pcSnapListBox" class="snap-list-box" hidden></div>
           <div id="pcOrphanMediaBox" class="snap-list-box" hidden></div>
+          <p class="muted" style="font-size:.8em;margin:.75em 0 0;line-height:1.6">
+            快照说明：本地自动快照保存全部笔记正文、标签、文件夹与删除记录；完整图文归档请使用左下角「导出备份」。
+          </p>
         `}
       </div>
 
@@ -2043,6 +2461,9 @@ window.JingJiCloud = (() => {
               <button type="button" class="btn tiny" id="btnCopyPairCode">📋 复制手动配对码</button>
               <a class="btn ghost tiny" href="./api/cloud/pwa-bundle" download="wunian-mobile-pwa.zip" style="text-decoration:none">下载站点 ZIP</a>
             </div>
+            <p class="muted" style="font-size:.78em;margin:.6em 0 0;line-height:1.55">
+              安全提示：配对码与二维码内含云盘专用目录长期授权凭据，请勿公开分享截图。
+            </p>
           </div>
         </div>
         <div id="pcCloudActionMsg" class="cloud-msg"></div>
