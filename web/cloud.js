@@ -53,16 +53,64 @@ window.JingJiCloud = (() => {
     return `${d.getMonth() + 1}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
   }
 
-  /* ══════════════════════ IndexedDB 高吞吐批量存储层 ══════════════════════ */
+  /* ══════════════════════ IndexedDB 高吞吐批量存储层（含 localStorage 备用持久化与内存态显式告警） ══════════════════════ */
+  const LS_FALLBACK_PREFIX = 'jingji.idb_fallback.v1.';
+  const PERSISTED_MEM_STORES = ['kv', 'notes', 'folders', 'history'];
+  let lsFallbackHydrated = false;
+
+  function hydrateMemFromLocalStorageOnce() {
+    if (lsFallbackHydrated) return;
+    lsFallbackHydrated = true;
+    try {
+      if (typeof localStorage === 'undefined') return;
+      for (const s of PERSISTED_MEM_STORES) {
+        const raw = localStorage.getItem(LS_FALLBACK_PREFIX + s);
+        if (!raw) continue;
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          for (const [k, v] of Object.entries(parsed)) {
+            memDB[s]?.set(k, v);
+          }
+        }
+      }
+    } catch { }
+  }
+
+  function flushMemStoreToLocalStorage(store) {
+    if (!PERSISTED_MEM_STORES.includes(store)) return false;
+    try {
+      if (typeof localStorage === 'undefined') return false;
+      const obj = Object.fromEntries(memDB[store]?.entries() || []);
+      localStorage.setItem(LS_FALLBACK_PREFIX + store, JSON.stringify(obj));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   function openDB() {
-    if (useMem) return Promise.resolve(null);
+    if (useMem) {
+      hydrateMemFromLocalStorageOnce();
+      return Promise.resolve(null);
+    }
     if (dbInst) return dbInst;
-    if (typeof indexedDB === 'undefined') { useMem = true; return Promise.resolve(null); }
+    if (typeof indexedDB === 'undefined') {
+      useMem = true;
+      hydrateMemFromLocalStorageOnce();
+      return Promise.resolve(null);
+    }
     dbInst = new Promise(resolve => {
       let settled = false;
-      const timer = setTimeout(() => {
-        if (!settled) { settled = true; useMem = true; dbInst = null; resolve(null); }
-      }, 2500);
+      const fallbackToMem = () => {
+        if (!settled) {
+          settled = true;
+          useMem = true;
+          dbInst = null;
+          hydrateMemFromLocalStorageOnce();
+          resolve(null);
+        }
+      };
+      const timer = setTimeout(fallbackToMem, 2500);
       try {
         const req = indexedDB.open(DB_NAME, DB_VERSION);
         req.onupgradeneeded = () => {
@@ -72,9 +120,10 @@ window.JingJiCloud = (() => {
           }
         };
         req.onsuccess = () => { clearTimeout(timer); if (!settled) { settled = true; resolve(req.result); } };
-        req.onerror = req.onblocked = () => { clearTimeout(timer); if (!settled) { settled = true; useMem = true; dbInst = null; resolve(null); } };
+        req.onerror = req.onblocked = () => { clearTimeout(timer); fallbackToMem(); };
       } catch {
-        clearTimeout(timer); settled = true; useMem = true; dbInst = null; resolve(null);
+        clearTimeout(timer);
+        fallbackToMem();
       }
     });
     return dbInst;
@@ -93,21 +142,29 @@ window.JingJiCloud = (() => {
   async function idbSet(store, key, val) {
     memDB[store]?.set(key, val);
     const db = await openDB();
-    if (!db) return;
-    return new Promise((res, rej) => {
+    if (!db) {
+      const okLs = flushMemStoreToLocalStorage(store);
+      return { persisted: okLs, backend: okLs ? 'localStorage' : 'memory' };
+    }
+    await new Promise((res, rej) => {
       const tx = db.transaction(store, 'readwrite');
       tx.objectStore(store).put(val, key);
       tx.oncomplete = () => res();
       tx.onerror = () => rej(tx.error);
     });
+    return { persisted: true, backend: 'idb' };
   }
 
   async function idbBulkPut(store, entries, deleteKeys = []) {
     for (const [k, v] of entries) memDB[store]?.set(k, v);
     for (const k of deleteKeys) memDB[store]?.delete(k);
     const db = await openDB();
-    if (!db || (!entries.length && !deleteKeys.length)) return;
-    return new Promise((res, rej) => {
+    if (!db) {
+      const okLs = flushMemStoreToLocalStorage(store);
+      return { persisted: okLs, backend: okLs ? 'localStorage' : 'memory' };
+    }
+    if (!entries.length && !deleteKeys.length) return { persisted: true, backend: 'idb' };
+    await new Promise((res, rej) => {
       const tx = db.transaction(store, 'readwrite');
       const os = tx.objectStore(store);
       for (const [k, v] of entries) os.put(v, k);
@@ -115,12 +172,16 @@ window.JingJiCloud = (() => {
       tx.oncomplete = () => res();
       tx.onerror = () => rej(tx.error);
     });
+    return { persisted: true, backend: 'idb' };
   }
 
   async function idbDel(store, key) {
     memDB[store]?.delete(key);
     const db = await openDB();
-    if (!db) return;
+    if (!db) {
+      flushMemStoreToLocalStorage(store);
+      return;
+    }
     return new Promise((res, rej) => {
       const tx = db.transaction(store, 'readwrite');
       tx.objectStore(store).delete(key);
@@ -354,8 +415,8 @@ window.JingJiCloud = (() => {
       });
       if (pageToken) params.set('pageToken', pageToken);
       const r = await driveFetch(`${DRIVE_API_BASE}/files?${params}`);
-      const d = await r.json();
-      if (!r.ok) throw new Error(d?.error?.message || '读取云盘目录失败');
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d?.error?.message || ('读取云盘目录失败 HTTP ' + r.status));
       for (const f of (d.files || [])) {
         const prev = map.get(f.name);
         if (!prev || (f.modifiedTime || '') >= (prev.modifiedTime || '')) map.set(f.name, f);
@@ -471,17 +532,37 @@ window.JingJiCloud = (() => {
     };
   }
 
+  async function recordNoteHistoryLocal(nid, prevNote) {
+    if (!prevNote || !(prevNote.content || '').trim()) return;
+    const hist = (await idbGet('history', nid)) || [];
+    if (!hist.length || hist[0].content !== prevNote.content) {
+      const now = Date.now();
+      hist.unshift({
+        versionId: `${prevNote.mt || now}-${Math.random().toString(16).slice(2, 8)}`,
+        mt: prevNote.mt || now,
+        title: prevNote.title || '',
+        excerpt: makeExcerpt(prevNote.content || '', 100),
+        charCount: (prevNote.content || '').length,
+        content: prevNote.content || '',
+      });
+      await idbSet('history', nid, hist.slice(0, 25));
+    }
+  }
+
   async function fetchRemoteHotNote(nid, rEntry, filesMap) {
-    if ('content' in rEntry || 'inlineContent' in rEntry) {
+    if (('content' in rEntry && rEntry.content !== undefined && rEntry.content !== null) ||
+        ('inlineContent' in rEntry && rEntry.inlineContent !== undefined && rEntry.inlineContent !== null)) {
       return normalizeNoteRecord(nid, rEntry);
     }
     const fid = rEntry.fileId || filesMap.get(`note.${nid}.json`)?.id || '';
-    let content = '';
-    if (fid) {
-      const doc = await driveDownloadJson(fid).catch(() => ({}));
-      content = String(doc.content || '');
+    if (!fid) {
+      throw new Error(`云端长笔记独立正文文件缺失 (${nid})，已中止合并以保护现有数据`);
     }
-    return normalizeNoteRecord(nid, { ...rEntry, content });
+    const doc = await driveDownloadJson(fid);
+    if (!doc || typeof doc !== 'object' || typeof doc.content !== 'string') {
+      throw new Error(`云端长笔记正文格式异常 (${nid})`);
+    }
+    return normalizeNoteRecord(nid, { ...rEntry, content: doc.content });
   }
 
   async function buildHotEntry(note, fileId = '') {
@@ -701,13 +782,21 @@ window.JingJiCloud = (() => {
         }
       }
 
+      let midSyncRetryCount = 0;
       do {
         runtime.rerunRequested = false;
         notifyUI('正在连接 Google 云盘…');
         const filesMap = await driveListFolder(auth.fid);
         const stateFile = filesMap.get('state.json');
         const initialStateSig = stateFile ? `${stateFile.md5Checksum || ''}|${stateFile.modifiedTime || ''}` : '';
-        const remoteState = stateFile ? await driveDownloadJson(stateFile.id).catch(() => ({})) : {};
+        let remoteState = {};
+        if (stateFile) {
+          const downloadedState = await driveDownloadJson(stateFile.id);
+          if (!downloadedState || typeof downloadedState !== 'object' || Array.isArray(downloadedState)) {
+            throw new Error('云端索引 state.json 格式无效，已中止本轮同步以保护云端数据');
+          }
+          remoteState = downloadedState;
+        }
 
         // 1. 上传手机本地新拍/新贴但尚未上云的媒体资产
         const remoteAssetsIdx = { ...(remoteState.assetsIndex || {}) };
@@ -780,7 +869,11 @@ window.JingJiCloud = (() => {
         }
 
         const localNotesNow = (await idbGetAll('notes')).filter(x => !x.isSeed);
-        const lNoteMap = new Map(localNotesNow.map(n => [n.id, n]));
+        const lNoteMap = new Map(localNotesNow.map(n => [n.id, { ...n }]));
+        const snapshotLocalHashes = new Map();
+        for (const n of localNotesNow) {
+          snapshotLocalHashes.set(n.id, n.hash || await computeNoteHash(n));
+        }
 
         // 安全熔断检查（仅针对当前活跃笔记，允许废纸篓正常一键清空同步）
         const activeLocalCnt = localNotesNow.reduce((acc, n) => acc + (n.trashed ? 0 : 1), 0);
@@ -791,10 +884,14 @@ window.JingJiCloud = (() => {
         if (activeLocalCnt >= 20 && newlyKilled.length > activeLocalCnt * 0.4) {
           throw new Error(`安全熔断：拦截到异常大面积删除请求 (${newlyKilled.length}/${activeLocalCnt})，已保护手机本地笔记`);
         }
-        runtime.tombstones = mergedTombs;
+        const nextBaseHashes = { ...(runtime.baseHashes || {}) };
+        let nextPackHashesMap = { ...(runtime.packHashesMap || {}) };
+        let nextCachedPackHash = runtime.cachedPackHash || '';
 
         const batchPutEntries = [];
         const batchDelKeys = [];
+        const historyToRecord = [];
+        const pendingNoteFileUploads = [];
 
         // 4a. 合入新下载的 pack 基线（不覆盖手机本地尚未同步的脏改动，并清理旧基线中已被远端彻底移除的未改条目！）
         if (freshPackNotes) {
@@ -810,16 +907,17 @@ window.JingJiCloud = (() => {
             if (!loc) {
               lNoteMap.set(nid, pNote);
               batchPutEntries.push([nid, pNote]);
-              runtime.baseHashes[nid] = pNote.hash;
+              nextBaseHashes[nid] = pNote.hash;
             } else {
               const locH = loc.hash || await computeNoteHash(loc);
-              const baseH = runtime.baseHashes[nid] || locH;
+              const baseH = nextBaseHashes[nid] || locH;
               if (locH === baseH && locH !== pNote.hash) {
+                historyToRecord.push([nid, loc]);
                 lNoteMap.set(nid, pNote);
                 batchPutEntries.push([nid, pNote]);
-                runtime.baseHashes[nid] = pNote.hash;
+                nextBaseHashes[nid] = pNote.hash;
               } else if (locH === pNote.hash) {
-                runtime.baseHashes[nid] = pNote.hash;
+                nextBaseHashes[nid] = pNote.hash;
               }
             }
           }
@@ -832,13 +930,13 @@ window.JingJiCloud = (() => {
                 if (locH === oldPackH) {
                   lNoteMap.delete(oldNid);
                   batchDelKeys.push(oldNid);
-                  delete runtime.baseHashes[oldNid];
+                  delete nextBaseHashes[oldNid];
                 }
               }
             }
           }
-          runtime.packHashesMap = nextPackHashes;
-          runtime.cachedPackHash = packMeta.hash;
+          nextPackHashesMap = nextPackHashes;
+          nextCachedPackHash = packMeta.hash;
         }
 
         // 4b. 合并热区 `hotNotes`（以及手机本地新产生/修改的笔记）
@@ -854,8 +952,8 @@ window.JingJiCloud = (() => {
         for (const [nid, lnote] of lNoteMap.entries()) {
           const lhash = lnote.hash || await computeNoteHash(lnote);
           lnote.hash = lhash;
-          const packH = runtime.packHashesMap[nid] || '';
-          if (lhash !== packH || lhash !== runtime.baseHashes[nid]) {
+          const packH = nextPackHashesMap[nid] || '';
+          if (lhash !== packH || lhash !== nextBaseHashes[nid]) {
             candidateIds.add(nid);
           }
         }
@@ -872,13 +970,13 @@ window.JingJiCloud = (() => {
             continue;
           }
 
-          const baseH = runtime.baseHashes[nid] || runtime.packHashesMap[nid] || '';
+          const baseH = nextBaseHashes[nid] || nextPackHashesMap[nid] || '';
           let chosen = null;
           let needPush = false;
 
           if (lnote && !rentry) {
             chosen = lnote;
-            const packH = runtime.packHashesMap[nid] || '';
+            const packH = nextPackHashesMap[nid] || '';
             if (lnote.hash !== packH) needPush = true;
           } else if (rentry && !lnote) {
             chosen = await fetchRemoteHotNote(nid, rentry, filesMap);
@@ -891,6 +989,9 @@ window.JingJiCloud = (() => {
               chosen = lnote;
             } else if (lh === baseH && rh !== baseH) {
               chosen = await fetchRemoteHotNote(nid, rentry, filesMap);
+              if ((lnote.content || '') !== (chosen.content || '')) {
+                historyToRecord.push([nid, lnote]);
+              }
               lNoteMap.set(nid, chosen);
               batchPutEntries.push([nid, chosen]);
             } else if (rh === baseH && lh !== baseH) {
@@ -910,6 +1011,7 @@ window.JingJiCloud = (() => {
                 const rNewer = normMs(rfull.mt) > normMs(lnote.mt);
                 const winner = rNewer ? rfull : lnote;
                 const loser = rNewer ? lnote : rfull;
+                if (rNewer) historyToRecord.push([nid, lnote]);
                 const cfId = `${nid}_cf_${Math.random().toString(16).slice(2, 8)}`;
                 const cfTitle = `⚡ [冲突副本] ${loser.title || '速记'}`;
                 const cfNote = {
@@ -924,8 +1026,17 @@ window.JingJiCloud = (() => {
                 lNoteMap.set(cfId, cfNote);
                 batchPutEntries.push([nid, winner], [cfId, cfNote]);
                 const cfHot = await buildHotEntry(cfNote);
+                if (cfHot.isLarge) {
+                  pendingNoteFileUploads.push({
+                    nid: cfId,
+                    fileName: `note.${cfId}.json`,
+                    noteObj: cfNote,
+                    entry: cfHot.entry,
+                    existingId: filesMap.get(`note.${cfId}.json`)?.id,
+                  });
+                }
                 finalHotNotes[cfId] = cfHot.entry;
-                runtime.baseHashes[cfId] = cfNote.hash;
+                nextBaseHashes[cfId] = cfNote.hash;
                 chosen = winner;
                 needPush = true;
               }
@@ -934,19 +1045,19 @@ window.JingJiCloud = (() => {
 
           if (chosen) {
             chosen.hash = chosen.hash || await computeNoteHash(chosen);
-            runtime.baseHashes[nid] = chosen.hash;
-            const packH = runtime.packHashesMap[nid] || '';
+            nextBaseHashes[nid] = chosen.hash;
+            const packH = nextPackHashesMap[nid] || '';
             if (chosen.hash !== packH) {
               const exRf = filesMap.get(`note.${nid}.json`);
               const { entry, isLarge } = await buildHotEntry(chosen, exRf?.id || rentry?.fileId || '');
               if (isLarge && (needPush || !entry.fileId)) {
-                const up = await driveUploadMultipart(
-                  auth.fid, `note.${nid}.json`,
-                  JSON.stringify({ id: nid, title: chosen.title || '', content: chosen.content || '', mt: normMs(chosen.mt), hash: entry.hash }),
-                  'application/json; charset=utf-8', exRf?.id
-                );
-                filesMap.set(`note.${nid}.json`, up);
-                entry.fileId = up.id;
+                pendingNoteFileUploads.push({
+                  nid,
+                  fileName: `note.${nid}.json`,
+                  noteObj: chosen,
+                  entry,
+                  existingId: exRf?.id,
+                });
               }
               finalHotNotes[nid] = entry;
               if (needPush) stateDirtyForRemote = true;
@@ -954,8 +1065,22 @@ window.JingJiCloud = (() => {
           }
         }
 
-        if (batchPutEntries.length || batchDelKeys.length) {
-          await idbBulkPut('notes', batchPutEntries, batchDelKeys);
+        // 并发竞态保护：落盘与上传前二次核对本地数据库在等待网络期间是否发生了新保存
+        const checkConcurrentLocalMutation = async () => {
+          const liveNow = (await idbGetAll('notes')).filter(x => !x.isSeed);
+          if (liveNow.length !== snapshotLocalHashes.size) return true;
+          for (const ln of liveNow) {
+            const curH = ln.hash || await computeNoteHash(ln);
+            if (curH !== snapshotLocalHashes.get(ln.id)) return true;
+          }
+          return false;
+        };
+
+        if (midSyncRetryCount < 3 && await checkConcurrentLocalMutation()) {
+          midSyncRetryCount++;
+          runtime.rerunRequested = true;
+          notifyUI('检测到同步期间有新保存的笔记，正在自动重新合并…');
+          continue;
         }
 
         let finalStateFileId = stateFile?.id || '';
@@ -972,6 +1097,15 @@ window.JingJiCloud = (() => {
               }
             }
           }
+          for (const task of pendingNoteFileUploads) {
+            const up = await driveUploadMultipart(
+              auth.fid, task.fileName,
+              JSON.stringify({ id: task.nid, title: task.noteObj.title || '', content: task.noteObj.content || '', mt: normMs(task.noteObj.mt), hash: task.entry.hash }),
+              'application/json; charset=utf-8', task.existingId
+            );
+            filesMap.set(task.fileName, up);
+            task.entry.fileId = up.id;
+          }
           notifyUI('正在更新云端热区索引…');
           const finalState = {
             version: 3,
@@ -987,6 +1121,44 @@ window.JingJiCloud = (() => {
           finalStateFileId = upState.id || finalStateFileId;
           finalStateVerSig = `${upState.md5Checksum || ''}|${upState.modifiedTime || ''}`;
         }
+
+        // 若上传 state.json 的短暂窗口内用户恰好又保存了某条即将被写入的笔记，拒绝旧远端覆盖该条并排入下一轮同步
+        const liveRightBeforeCommit = new Map(((await idbGetAll('notes')).filter(x => !x.isSeed)).map(n => [n.id, n]));
+        const safeBatchPut = [];
+        for (const [nid, noteToWrite] of batchPutEntries) {
+          const curLive = liveRightBeforeCommit.get(nid);
+          const curLiveH = curLive ? (curLive.hash || await computeNoteHash(curLive)) : '';
+          if (curLive && curLiveH !== (snapshotLocalHashes.get(nid) || '')) {
+            historyToRecord.push([nid, noteToWrite]);
+            lNoteMap.set(nid, curLive);
+            runtime.rerunRequested = true;
+            continue;
+          }
+          safeBatchPut.push([nid, noteToWrite]);
+        }
+        const safeBatchDel = [];
+        for (const nid of batchDelKeys) {
+          const curLive = liveRightBeforeCommit.get(nid);
+          const curLiveH = curLive ? (curLive.hash || await computeNoteHash(curLive)) : '';
+          if (curLive && curLiveH !== (snapshotLocalHashes.get(nid) || '')) {
+            lNoteMap.set(nid, curLive);
+            runtime.rerunRequested = true;
+            continue;
+          }
+          safeBatchDel.push(nid);
+        }
+
+        for (const [hNid, hPrev] of historyToRecord) {
+          await recordNoteHistoryLocal(hNid, hPrev);
+        }
+        if (safeBatchPut.length || safeBatchDel.length) {
+          await idbBulkPut('notes', safeBatchPut, safeBatchDel);
+        }
+
+        runtime.tombstones = mergedTombs;
+        runtime.baseHashes = nextBaseHashes;
+        runtime.packHashesMap = nextPackHashesMap;
+        runtime.cachedPackHash = nextCachedPackHash;
 
         let activeCount = 0;
         for (const n of lNoteMap.values()) if (!n.trashed) activeCount++;
@@ -1179,10 +1351,21 @@ window.JingJiCloud = (() => {
       base.assets = extractAssets(base.content);
       base.charCount = (base.content || '').length;
 
-      await idbSet('notes', nid, base);
+      const persistRes = await idbSet('notes', nid, base);
+      if (!persistRes || !persistRes.persisted) {
+        return jsonResp({
+          ok: false,
+          ephemeral: true,
+          note: base,
+          error: '浏览器本地持久化存储不可用，当前正文仅临时保存在内存中，刷新或关闭页面将丢失',
+        }, 507);
+      }
       scheduleStandaloneSync(1800);
       const allNotes = await idbGetAll('notes');
-      return jsonResp({ ok: true, note: base, backlinks: computeBacklinksLocal(base, allNotes) });
+      const extraWarn = persistRes.backend === 'localStorage'
+        ? { persistedVia: 'localStorage', warning: 'IndexedDB 暂不可用，已自动降级使用备用持久化存储保存' }
+        : {};
+      return jsonResp({ ok: true, ...extraWarn, note: base, backlinks: computeBacklinksLocal(base, allNotes) });
     }
 
     if (path.startsWith('/api/note/') && (path.endsWith('/trash') || path.endsWith('/restore')) && method === 'POST') {
@@ -1248,15 +1431,26 @@ window.JingJiCloud = (() => {
       if (!targetTag) return jsonResp({ ok: false, error: '标签名称不能为空' }, 400);
 
       const escReg = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const stripRe = new RegExp(`(?:^|(?<=[\\s，。；：！？、（）()\\[\\]>*]))#${escReg(targetTag)}(?:/[^\\s#，。；：！？、（）()\\[\\]<>\\\`"'.,;!?]+)?(?=[/\\s#，。；：！？、（）()\\[\\]<>\\\`"'.,;!?]|$)`, 'g');
+      const tagTokenPat = `#${escReg(targetTag)}(?:/[^\\s#，。；：！？、（）()\\[\\]<>\\\`"'.,;!?]+)?`;
+      const leadTagRe = new RegExp(`^(?:${tagTokenPat}[ \\t]+)+`);
+      const midSpaceTagRe = new RegExp(`[ \\t]+${tagTokenPat}(?=[/\\s#，。；：！？、（）()\\[\\]<>\\\`"'.,;!?]|$)`, 'g');
+      const plainTagRe = new RegExp(`(?:^|(?<=[\\s，。；：！？、（）()\\[\\]>*]))${tagTokenPat}(?=[/\\s#，。；：！？、（）()\\[\\]<>\\\`"'.,;!?]|$)`, 'g');
+      const stripTagOnSegment = seg => seg
+        .split('\n')
+        .map(line => {
+          if (!line.includes('#')) return line;
+          let out = line.replace(leadTagRe, '');
+          out = out.replace(midSpaceTagRe, '');
+          out = out.replace(plainTagRe, '');
+          // 仅当整行原本有标签且剥离后仅剩空白时才清空该行，其余行的缩进与连续空格原样保留
+          if (out !== line && !out.trim()) return '';
+          return out;
+        })
+        .join('\n');
       const stripFromMd = txt => {
         const joined = String(txt || '').split(/(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]+`)/g)
-          .map((seg, i) => (i % 2 === 0 ? seg.replace(stripRe, '') : seg)).join('');
-        let inFence = false;
-        return joined.split('\n').map(ln => {
-          if (/^\s*(?:```|~~~)/.test(ln)) { inFence = !inFence; return ln; }
-          return inFence ? ln : ln.replace(/[ \t]{2,}/g, ' ').trim();
-        }).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+          .map((seg, i) => (i % 2 === 0 ? stripTagOnSegment(seg) : seg)).join('');
+        return joined.replace(/\n{3,}/g, '\n\n').replace(/^\n+|\n+$/g, '');
       };
 
       const allNotes = await idbGetAll('notes');
@@ -1269,6 +1463,7 @@ window.JingJiCloud = (() => {
         if (!prev || !Array.isArray(prev.tags)) continue;
         if (!prev.tags.some(t => t === targetTag || t.startsWith(prefix))) continue;
 
+        await recordNoteHistoryLocal(prev);
         const note = { ...prev };
         const kept = note.tags.filter(t => t !== targetTag && !t.startsWith(prefix));
         const stripped = stripFromMd(note.content || '');
@@ -1391,8 +1586,12 @@ window.JingJiCloud = (() => {
 
     if (path === '/api/cloud/status') return jsonResp(getStandaloneStatus());
     if (path === '/api/cloud/sync' && method === 'POST') {
-      const r = await syncStandaloneWithDrive({ silent: false });
-      return jsonResp({ ...r, ...getStandaloneStatus() });
+      try {
+        const r = await syncStandaloneWithDrive({ silent: false });
+        return jsonResp({ ...getStandaloneStatus(), ...r }, r.ok === false ? 502 : 200);
+      } catch (err) {
+        return jsonResp({ ...getStandaloneStatus(), ok: false, error: err.message || String(err) }, 502);
+      }
     }
 
     return jsonResp({ ok: false, error: '离线模式暂不支持此接口' }, 404);
@@ -1441,9 +1640,13 @@ window.JingJiCloud = (() => {
           await saveAuth(parsed);
           history.replaceState(null, '', window.location.pathname + window.location.search);
           setTimeout(async () => {
-            await syncStandaloneWithDrive({ silent: true });
+            const syncRes = await syncStandaloneWithDrive({ silent: true });
             await window.JingJiApp?.reloadDataSilently?.();
-            window.JingJiToast?.show?.('✓ 扫码绑定成功，已同步全部云端笔记！', 3200);
+            if (syncRes && syncRes.ok) {
+              window.JingJiToast?.show?.('✓ 扫码绑定成功，已同步全部云端笔记！', 3200);
+            } else {
+              window.JingJiToast?.show?.('扫码授权已绑定，但首次拉取云端笔记未完成：' + (syncRes?.error || runtime.lastError || '请稍后重试同步'), 4200);
+            }
           }, 200);
           return;
         } catch { }
@@ -1902,7 +2105,7 @@ window.JingJiCloud = (() => {
         snapBox.querySelectorAll('[data-restore-snap]').forEach(rBtn => {
           rBtn.onclick = async () => {
             const fname = rBtn.getAttribute('data-restore-snap');
-            if (!confirm(`确认将本地笔记库回档至快照「${fname}」吗？\n\n（安全保护：回档前系统会自动先为当前状态生成一份防悔快照）`)) return;
+            if (!confirm(`确认将本地笔记库回档至快照「${fname}」吗？\n\n（安全保护：回档前系统会自动先生成一份当前防悔快照；该快照之后新增的条目也将同步从云端移除）`)) return;
             rBtn.disabled = true;
             rBtn.textContent = '回档中…';
             try {
@@ -1915,7 +2118,8 @@ window.JingJiCloud = (() => {
               if (!rd.ok) throw new Error(rd.error || '回档失败');
               await window.JingJiApp?.reloadDataSilently?.();
               await loadAndRenderSnapshots();
-              window.JingJiToast?.show?.(`✓ 已成功回档（共恢复 ${rd.restoredNotes} 条活跃笔记）`, 3200);
+              const extraPurged = rd.purgedPostSnapshotNotes ? `，同步清理快照后新增 ${rd.purgedPostSnapshotNotes} 条` : '';
+              window.JingJiToast?.show?.(`✓ 已成功回档（共恢复 ${rd.restoredNotes} 条活跃笔记${extraPurged}）`, 3400);
             } catch (err) {
               alert('快照回档失败：' + (err.message || err));
               rBtn.disabled = false;
