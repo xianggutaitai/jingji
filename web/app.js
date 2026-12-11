@@ -546,24 +546,19 @@ window.JingJiApp = (() => {
     return html.replace(re, '<mark class="rel-kw-hit">$1</mark>');
   }
 
-  function buildParsedMediaHtml(parsed, { allowOcr = false } = {}) {
+  function buildParsedMediaHtml(parsed) {
     if (!parsed) return '';
     const isCloudStandalone = !!window.JingJiCloud?.isStandalone;
     let imgGridHtml = '';
     if (parsed.images && parsed.images.length) {
-      const canOcr = allowOcr && state.isLocal;
       const cells = parsed.images.map((im, idx) => {
         const cachedBlob = (isCloudStandalone && im.src) ? (window.JingJiCloud?.peekCachedMediaUrl?.(im.src) || '') : '';
         const finalSrc = cachedBlob || im.src;
         const hydratedAttr = cachedBlob ? ' data-hydrated="1"' : '';
         const dataAsset = im.asset ? ` data-asset="${esc(im.asset)}"` : '';
-        const ocrBtn = (canOcr && im.asset)
-          ? `<button type="button" class="jj-fig-ocr" data-asset="${esc(im.asset)}" title="提取图中文字">识字</button>`
-          : '';
         return (
           `<div class="memo-img-cell" data-img-idx="${idx}" title="点击查看原图">` +
-          `<img src="${esc(finalSrc)}" alt="${esc(im.alt || '')}" loading="lazy"${dataAsset}${hydratedAttr}/>` +
-          ocrBtn +
+          `<img src="${esc(finalSrc)}" alt="${esc(im.alt || '')}" draggable="false" loading="lazy"${dataAsset}${hydratedAttr}/>` +
           `</div>`
         );
       }).join('');
@@ -1805,7 +1800,7 @@ window.JingJiApp = (() => {
     const isExpanded = state.expandedMemos.has(n.id);
     const isCollapsed = heuristicLong && !isExpanded;
 
-    const mediaFootHtml = buildParsedMediaHtml(parsed, { allowOcr: true });
+    const mediaFootHtml = buildParsedMediaHtml(parsed);
 
     const extraTags = (n.tags || []).filter(t => {
       if (!t) return false;
@@ -2020,28 +2015,6 @@ window.JingJiApp = (() => {
         await copyTextSafe(codeTxt);
         copyCodeBtn.textContent = '已复制';
         setTimeout(() => { copyCodeBtn.textContent = '复制代码'; }, 1200);
-        return;
-      }
-
-      const ocrBtn = e.target.closest('button.jj-fig-ocr');
-      if (ocrBtn) {
-        e.stopPropagation();
-        ocrBtn.disabled = true;
-        ocrBtn.textContent = '识别中';
-        try {
-          const txt = await ocrImageAsset(ocrBtn.dataset.asset);
-          if (txt) {
-            await copyTextSafe(txt);
-            window.JingJiToast?.show?.('已提取图中文字并复制');
-            ocrBtn.textContent = '已复制';
-          } else {
-            ocrBtn.textContent = '无文字';
-          }
-        } catch (err) {
-          alert('OCR 失败：' + (err.message || err));
-        } finally {
-          setTimeout(() => { ocrBtn.disabled = false; ocrBtn.textContent = '识字'; }, 1600);
-        }
         return;
       }
 

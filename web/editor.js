@@ -224,21 +224,18 @@ window.JingJiMarkdown = (() => {
           const assetName = assetMatch ? assetMatch[1] : '';
           const dataAsset = assetName ? ` data-asset="${escHtml(assetName)}"` : '';
           const capHtml = alt ? `<figcaption>${escHtml(alt)}</figcaption>` : '';
-          const canOcr = assetName && window.JingJiApp?.canOcr?.();
           if (opts.forEditor) {
             out.push(
               `<figure class="jj-figure" contenteditable="false" data-src="${escHtml(norm)}" data-alt="${escHtml(alt)}">` +
-              `<img src="${escHtml(norm)}" alt="${escHtml(alt)}" loading="lazy"${dataAsset}/>` +
+              `<img src="${escHtml(norm)}" alt="${escHtml(alt)}" draggable="false" loading="lazy"${dataAsset}/>` +
               `<div class="jj-fig-bar">` +
-              (canOcr ? `<button type="button" class="jj-fig-ocr" data-asset="${escHtml(assetName)}" title="调用 Windows 离线 OCR 提取图中文字">🔍 识字</button>` : '') +
               `<button type="button" class="jj-fig-del" title="移除图片">✕</button>` +
               `</div>` + capHtml + `</figure>`
             );
           } else {
             out.push(
               `<figure class="jj-figure">` +
-              `<img class="jj-zoomable" src="${escHtml(norm)}" alt="${escHtml(alt)}" loading="lazy"${dataAsset}/>` +
-              (canOcr ? `<div class="jj-fig-bar"><button type="button" class="jj-fig-ocr" data-asset="${escHtml(assetName)}" title="提取并复制图中文字">🔍 识字</button></div>` : '') +
+              `<img class="jj-zoomable" src="${escHtml(norm)}" alt="${escHtml(alt)}" draggable="false" loading="lazy"${dataAsset}/>` +
               capHtml + `</figure>`
             );
           }
@@ -536,6 +533,47 @@ window.JingJiMarkdown = (() => {
     };
   }
 
+  function splitBodyAndMediaForEditor(md) {
+    const raw = String(md || '').replace(/\r\n/g, '\n');
+    const mediaItems = [];
+    const lines = raw.split('\n');
+    const keptLines = [];
+    let inFence = false;
+
+    for (const ln of lines) {
+      if (/^```/.test(ln.trim())) {
+        inFence = !inFence;
+        keptLines.push(ln);
+        continue;
+      }
+      if (inFence) {
+        keptLines.push(ln);
+        continue;
+      }
+      let cleaned = ln.replace(/!\[([^\]]*)\]\(([^)\n]+)\)/g, (full, alt, url) => {
+        const clean = safeUrl(url);
+        if (!clean) return '';
+        const assetMatch = clean.match(/\/api\/media\/([^/?#]+)$/);
+        mediaItems.push({ kind: 'image', src: clean, alt: alt || '', asset: assetMatch ? assetMatch[1] : '' });
+        return '';
+      });
+      cleaned = cleaned.replace(/\[([^\]]+)\]\(([^)\n]+)\)/g, (full, label, url) => {
+        const clean = safeUrl(url);
+        if (clean && /\.(?:m4a|mp3|wav|ogg)$/i.test(clean)) {
+          const assetMatch = clean.match(/\/api\/media\/([^/?#]+)$/);
+          mediaItems.push({ kind: 'audio', src: clean, label: label || '🎙 语音备忘录', asset: assetMatch ? assetMatch[1] : '' });
+          return '';
+        }
+        return full;
+      });
+      if (ln.trim() && !cleaned.trim()) continue;
+      keptLines.push(cleaned);
+    }
+
+    const bodyMd = keptLines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+    return { bodyMd, mediaItems };
+  }
+
   function extractHeadings(md) {
     const lines = String(md || '').replace(/\r\n/g, '\n').split('\n');
     const out = [];
@@ -549,7 +587,7 @@ window.JingJiMarkdown = (() => {
     return out;
   }
 
-  return { mdToHtml, htmlToMd, renderCardHtml, splitMediaAndRenderCard, extractHeadings, escHtml };
+  return { mdToHtml, htmlToMd, renderCardHtml, splitMediaAndRenderCard, splitBodyAndMediaForEditor, safeUrl, extractHeadings, escHtml };
 })();
 
 
@@ -574,6 +612,8 @@ window.JingJiEditor = class JingJiEditor {
     this._activeSugIdx = 0;
     this._justInsertedTagChip = null;
     this._pendingAndroidRemoveChip = null;
+    this._mediaItems = [];
+    this._uploadingCount = 0;
 
     this._buildDOM();
     this._bindEvents();
@@ -642,11 +682,16 @@ window.JingJiEditor = class JingJiEditor {
     this.srcEl.className = 'jje-source';
     this.srcEl.hidden = true;
 
+    this.mediaTrayEl = document.createElement('div');
+    this.mediaTrayEl.className = 'jje-media-tray';
+    this.mediaTrayEl.contentEditable = 'false';
+    this.mediaTrayEl.hidden = true;
+
     this.suggestEl = document.createElement('div');
     this.suggestEl.className = 'jje-suggest';
     this.suggestEl.hidden = true;
 
-    this.wrap.append(this.richEl, this.toolbar, this.suggestEl, this.fileInput);
+    this.wrap.append(this.richEl, this.srcEl, this.mediaTrayEl, this.toolbar, this.suggestEl, this.fileInput);
     this.mountEl.appendChild(this.wrap);
   }
 
@@ -655,6 +700,34 @@ window.JingJiEditor = class JingJiEditor {
     this.toolsLeft.addEventListener('click', e => {
       const btn = e.target.closest('button[data-cmd]');
       if (btn) this.execCommand(btn.dataset.cmd);
+    });
+
+    this.mediaTrayEl.addEventListener('mousedown', e => {
+      if (e.target.closest('button.jje-media-del, .jje-media-cell')) e.preventDefault();
+    });
+    this.mediaTrayEl.addEventListener('click', e => {
+      const delBtn = e.target.closest('button.jje-media-del');
+      if (delBtn) {
+        e.preventDefault();
+        e.stopPropagation();
+        const idx = Number(delBtn.dataset.delIdx);
+        if (Number.isInteger(idx) && idx >= 0 && idx < this._mediaItems.length) {
+          this._mediaItems.splice(idx, 1);
+          this._renderMediaTray();
+          this._emitChange();
+        }
+        return;
+      }
+      const cell = e.target.closest('.jje-media-cell:not(.is-uploading)');
+      if (cell && window.JingJiApp?.openLightbox) {
+        e.preventDefault();
+        e.stopPropagation();
+        const imgs = this._mediaItems
+          .filter(it => it.kind === 'image')
+          .map(it => it.src);
+        const imgIdx = Math.max(0, Number(cell.dataset.imgIdx) || 0);
+        if (imgs.length) window.JingJiApp.openLightbox(imgs, imgIdx);
+      }
     });
 
     this.fileInput.addEventListener('change', async () => {
@@ -666,6 +739,7 @@ window.JingJiEditor = class JingJiEditor {
     this.richEl.addEventListener('compositionstart', () => { this.isComposing = true; });
     this.richEl.addEventListener('compositionend', () => {
       this.isComposing = false;
+      this._rescueStrayInlineImages();
       this._handleLiveInput();
       this._emitChange();
     });
@@ -683,6 +757,7 @@ window.JingJiEditor = class JingJiEditor {
         return;
       }
       if (this.isComposing) return;
+      this._rescueStrayInlineImages();
       this._ensureTagChipsHaveTrailingSpace();
       this._handleLiveInput();
       this._emitChange();
@@ -718,33 +793,6 @@ window.JingJiEditor = class JingJiEditor {
           else wrap.remove();
         }
         this._emitChange();
-        return;
-      }
-
-      const ocrBtn = e.target.closest('button.jj-fig-ocr');
-      if (ocrBtn && this.onOcrImage) {
-        const asset = ocrBtn.dataset.asset;
-        const fig = ocrBtn.closest('figure.jj-figure');
-        ocrBtn.disabled = true;
-        const origTxt = ocrBtn.textContent;
-        ocrBtn.textContent = '识别中…';
-        try {
-          const recognized = await this.onOcrImage(asset);
-          if (recognized && fig) {
-            const bq = document.createElement('blockquote');
-            bq.innerHTML = recognized.split('\n').map(l => window.JingJiMarkdown.escHtml(l)).join('<br/>');
-            fig.after(bq);
-            this._emitChange();
-            ocrBtn.textContent = '✓ 已提取';
-          } else {
-            ocrBtn.textContent = '未识别到文字';
-          }
-        } catch (err) {
-          alert('OCR 提取失败：' + (err.message || err));
-          ocrBtn.textContent = origTxt;
-        } finally {
-          setTimeout(() => { ocrBtn.disabled = false; ocrBtn.textContent = origTxt; }, 1800);
-        }
         return;
       }
 
@@ -871,61 +919,118 @@ window.JingJiEditor = class JingJiEditor {
       }
     });
 
-    const onPaste = async e => {
-      const items = [...(e.clipboardData?.items || [])];
-      const imgItems = items.filter(it => it.type && it.type.startsWith('image/'));
-      if (imgItems.length) {
-        e.preventDefault();
-        for (const it of imgItems) {
+    const extractImgFilesFromDataTransfer = dt => {
+      const files = [...(dt?.files || [])].filter(f =>
+        f && ((f.type && f.type.startsWith('image/')) || /\.(?:png|jpe?g|webp|gif|bmp|avif|svg)$/i.test(f.name || ''))
+      );
+      if (files.length) return files;
+      const out = [];
+      for (const it of [...(dt?.items || [])]) {
+        if (it.kind === 'file' && it.type && it.type.startsWith('image/')) {
           const blob = it.getAsFile();
-          if (blob) await this._handleImageFile(blob);
+          if (blob) out.push(blob);
+        }
+      }
+      return out;
+    };
+
+    const insertCleanPlainText = rawText => {
+      if (!rawText) return;
+      const { bodyMd, mediaItems } = window.JingJiMarkdown.splitBodyAndMediaForEditor(rawText);
+      if (mediaItems.length) {
+        this._mediaItems.push(...mediaItems);
+        this._renderMediaTray();
+      }
+      const text = mediaItems.length ? bodyMd : rawText;
+      if (!text) {
+        if (mediaItems.length) this._emitChange();
+        return;
+      }
+      const trimmed = text.trim();
+      const soloNoteUrl = trimmed.match(/^(?:https?:\/\/[^#\s]+)?#note\/([A-Za-z0-9_-]{3,80})$/i);
+      if (soloNoteUrl && !text.includes('\n')) {
+        const nid = soloNoteUrl[1];
+        const label = window.JingJiApp?.getNoteLinkLabel?.(nid) || '↗ 关联笔记';
+        const htmlLink = `<a class="jj-note-link" href="#note/${window.JingJiMarkdown.escHtml(nid)}" data-note-id="${window.JingJiMarkdown.escHtml(nid)}">${window.JingJiMarkdown.escHtml(label)}</a>&nbsp;`;
+        document.execCommand('insertHTML', false, htmlLink);
+      } else if (!text.includes('\n') && /\[[^\]]+\]\((?:https?:\/\/[^)\s]*)?#note\/[A-Za-z0-9_-]{3,80}\)/i.test(text)) {
+        const linkRe = /\[([^\]]+)\]\((?:https?:\/\/[^)\s]*)?#note\/([A-Za-z0-9_-]{3,80})\)/gi;
+        let safeParts = '';
+        let lastIdx = 0;
+        let m;
+        while ((m = linkRe.exec(text)) !== null) {
+          safeParts += window.JingJiMarkdown.escHtml(text.slice(lastIdx, m.index));
+          const lbl = window.JingJiMarkdown.escHtml(m[1]);
+          const nid = window.JingJiMarkdown.escHtml(m[2]);
+          safeParts += `<a class="jj-note-link" href="#note/${nid}" data-note-id="${nid}">${lbl}</a>`;
+          lastIdx = m.index + m[0].length;
+        }
+        safeParts += window.JingJiMarkdown.escHtml(text.slice(lastIdx)) + '&nbsp;';
+        document.execCommand('insertHTML', false, safeParts);
+      } else if (/\n|^(?:#{1,4}\s|[-*+]\s|\d+\.\s|>\s|```|\|)/m.test(text)) {
+        const htmlFrag = window.JingJiMarkdown.mdToHtml(text, { forEditor: true });
+        document.execCommand('insertHTML', false, htmlFrag);
+      } else {
+        document.execCommand('insertText', false, text);
+      }
+      this._emitChange();
+    };
+
+    const onPaste = async e => {
+      const cb = e.clipboardData;
+      const imgFiles = extractImgFilesFromDataTransfer(cb);
+      const plainText = cb?.getData('text/plain') || '';
+      const htmlText = cb?.getData('text/html') || '';
+
+      if (imgFiles.length) {
+        e.preventDefault();
+        // 若剪贴板同时带有真实正文（且并非单个图片文件自身的文件名），文字归文字区、图片归下方图片区
+        const trimmedPlain = plainText.trim();
+        const isJustFileName = imgFiles.some(f => f.name && trimmedPlain === f.name.trim());
+        if (this.mode === 'wysiwyg' && trimmedPlain && !isJustFileName) {
+          insertCleanPlainText(plainText);
+        }
+        for (const blob of imgFiles) {
+          await this._handleImageFile(blob);
         }
         return;
       }
+
       if (this.mode === 'wysiwyg') {
-        const text = e.clipboardData?.getData('text/plain') || '';
-        if (text) {
-          e.preventDefault();
-          const trimmed = text.trim();
-          const soloNoteUrl = trimmed.match(/^(?:https?:\/\/[^#\s]+)?#note\/([A-Za-z0-9_-]{3,80})$/i);
-          if (soloNoteUrl && !text.includes('\n')) {
-            const nid = soloNoteUrl[1];
-            const label = window.JingJiApp?.getNoteLinkLabel?.(nid) || '↗ 关联笔记';
-            const htmlLink = `<a class="jj-note-link" href="#note/${window.JingJiMarkdown.escHtml(nid)}" data-note-id="${window.JingJiMarkdown.escHtml(nid)}">${window.JingJiMarkdown.escHtml(label)}</a>&nbsp;`;
-            document.execCommand('insertHTML', false, htmlLink);
-          } else if (!text.includes('\n') && /\[[^\]]+\]\((?:https?:\/\/[^)\s]*)?#note\/[A-Za-z0-9_-]{3,80}\)/i.test(text)) {
-            const linkRe = /\[([^\]]+)\]\((?:https?:\/\/[^)\s]*)?#note\/([A-Za-z0-9_-]{3,80})\)/gi;
-            let safeParts = '';
-            let lastIdx = 0;
-            let m;
-            while ((m = linkRe.exec(text)) !== null) {
-              safeParts += window.JingJiMarkdown.escHtml(text.slice(lastIdx, m.index));
-              const lbl = window.JingJiMarkdown.escHtml(m[1]);
-              const nid = window.JingJiMarkdown.escHtml(m[2]);
-              safeParts += `<a class="jj-note-link" href="#note/${nid}" data-note-id="${nid}">${lbl}</a>`;
-              lastIdx = m.index + m[0].length;
+        e.preventDefault();
+        let extractedHtmlText = '';
+        const htmlImgSrcs = [];
+        if (htmlText && /<img\b/i.test(htmlText)) {
+          try {
+            const doc = new DOMParser().parseFromString(htmlText, 'text/html');
+            doc.querySelectorAll('img').forEach(im => {
+              const s = (im.getAttribute('src') || '').trim();
+              if (s) htmlImgSrcs.push({ src: s, alt: (im.getAttribute('alt') || '').trim() });
+              im.remove();
+            });
+            if (!plainText) {
+              extractedHtmlText = (doc.body?.innerText || doc.body?.textContent || '').trim();
             }
-            safeParts += window.JingJiMarkdown.escHtml(text.slice(lastIdx)) + '&nbsp;';
-            document.execCommand('insertHTML', false, safeParts);
-          } else if (/\n|^(?:#{1,4}\s|[-*+]\s|\d+\.\s|>\s|```|\|)/m.test(text)) {
-            const htmlFrag = window.JingJiMarkdown.mdToHtml(text, { forEditor: true });
-            document.execCommand('insertHTML', false, htmlFrag);
-          } else {
-            document.execCommand('insertText', false, text);
-          }
-          this._emitChange();
+          } catch { }
+        }
+
+        const effectiveText = plainText || extractedHtmlText;
+        if (effectiveText) {
+          insertCleanPlainText(effectiveText);
+        }
+
+        for (const item of htmlImgSrcs) {
+          await this._ingestImageUrlToTray(item.src, item.alt);
         }
       }
     };
     this.richEl.addEventListener('paste', onPaste);
     this.srcEl.addEventListener('paste', async e => {
-      const items = [...(e.clipboardData?.items || [])];
-      const imgItems = items.filter(it => it.type && it.type.startsWith('image/'));
-      if (imgItems.length) {
+      const imgFiles = extractImgFilesFromDataTransfer(e.clipboardData);
+      if (imgFiles.length) {
         e.preventDefault();
-        for (const it of imgItems) {
-          const blob = it.getAsFile();
-          if (blob) await this._handleImageFile(blob);
+        for (const blob of imgFiles) {
+          await this._handleImageFile(blob);
         }
       }
     });
@@ -939,7 +1044,7 @@ window.JingJiEditor = class JingJiEditor {
     this.wrap.addEventListener('dragleave', () => this.wrap.classList.remove('is-dragover'));
     this.wrap.addEventListener('drop', async e => {
       this.wrap.classList.remove('is-dragover');
-      const files = [...(e.dataTransfer?.files || [])].filter(f => f.type.startsWith('image/'));
+      const files = extractImgFilesFromDataTransfer(e.dataTransfer);
       if (files.length) {
         e.preventDefault();
         for (const f of files) await this._handleImageFile(f);
@@ -1830,50 +1935,168 @@ window.JingJiEditor = class JingJiEditor {
     return file;
   }
 
+  async _ingestImageUrlToTray(rawSrc, alt = '') {
+    const s = String(rawSrc || '').trim();
+    if (!s) return;
+    const localMedia = s.match(/\/api\/media\/([a-f0-9]{16,64}\.(?:png|jpg|jpeg|webp|gif|svg|avif))(?:\?.*)?$/i);
+    if (localMedia) {
+      this.insertImage(`./api/media/${localMedia[1].toLowerCase()}`, alt);
+      return;
+    }
+    if (/^data:image\//i.test(s) && this.onUploadImage) {
+      const mData = s.match(/^data:(image\/[a-z0-9.+-]+);base64,([\s\S]+)$/i);
+      if (mData) {
+        try {
+          const mime = mData[1].toLowerCase();
+          const bin = atob(mData[2].replace(/\s+/g, ''));
+          const u8 = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+          const ext = (mime.split('/')[1] || 'png').replace(/[^a-z0-9]/gi, '') || 'png';
+          const file = new File([u8], `paste.${ext}`, { type: mime });
+          await this._handleImageFile(file);
+          return;
+        } catch { }
+      }
+    }
+    if (/^(?:blob:|https?:\/\/)/i.test(s) && this.onUploadImage) {
+      try {
+        const resp = await fetch(s);
+        if (resp.ok) {
+          const blob = await resp.blob();
+          if (blob && (!blob.type || blob.type.startsWith('image/'))) {
+            const ext = (blob.type.split('/')[1] || 'png').replace(/[^a-z0-9]/gi, '');
+            const file = new File([blob], `paste.${ext || 'png'}`, { type: blob.type || 'image/png' });
+            await this._handleImageFile(file);
+            return;
+          }
+        }
+      } catch { }
+    }
+    const clean = window.JingJiMarkdown.safeUrl(s);
+    if (clean) this.insertImage(clean, alt);
+  }
+
+  _rescueStrayInlineImages() {
+    if (!this.richEl) return;
+    const strayNodes = [...this.richEl.querySelectorAll('figure.jj-figure, img')];
+    if (!strayNodes.length) return;
+    let movedSync = false;
+    for (const node of strayNodes) {
+      if (!this.richEl.contains(node)) continue;
+      const imgEl = node.tagName === 'IMG' ? node : node.querySelector('img');
+      const src = (node.getAttribute?.('data-src') || imgEl?.getAttribute('src') || '').trim();
+      const alt = (node.getAttribute?.('data-alt') || imgEl?.getAttribute('alt') || '').trim();
+      const parentP = node.parentElement;
+      node.remove();
+      if (parentP && parentP !== this.richEl && /^(P|DIV)$/i.test(parentP.tagName) && !parentP.textContent.trim() && !parentP.children.length) {
+        parentP.remove();
+      }
+      if (src) {
+        const localMedia = src.match(/\/api\/media\/([a-f0-9]{16,64}\.(?:png|jpg|jpeg|webp|gif|svg|avif))(?:\?.*)?$/i);
+        if (localMedia) {
+          const asset = localMedia[1].toLowerCase();
+          this._mediaItems.push({ kind: 'image', src: `./api/media/${asset}`, alt, asset });
+          movedSync = true;
+        } else {
+          this._ingestImageUrlToTray(src, alt);
+        }
+      }
+    }
+    if (!this.richEl.children.length && !(this.richEl.textContent || '').trim()) {
+      this.richEl.innerHTML = '<p><br></p>';
+    }
+    if (movedSync) this._renderMediaTray();
+  }
+
+  _renderMediaTray() {
+    if (!this.mediaTrayEl) return;
+    if (this.mode === 'source' || (!this._mediaItems.length && this._uploadingCount <= 0)) {
+      this.mediaTrayEl.hidden = true;
+      this.mediaTrayEl.innerHTML = '';
+      return;
+    }
+    const esc = window.JingJiMarkdown.escHtml;
+    const isCloudStandalone = !!window.JingJiCloud?.isStandalone;
+    const imgCells = [];
+    const audioBoxes = [];
+    let imgIdx = 0;
+
+    this._mediaItems.forEach((it, itemIdx) => {
+      const cachedBlob = (isCloudStandalone && it.src) ? (window.JingJiCloud?.peekCachedMediaUrl?.(it.src) || '') : '';
+      const finalSrc = cachedBlob || it.src;
+      const hydratedAttr = cachedBlob ? ' data-hydrated="1"' : '';
+      const dataAsset = it.asset ? ` data-asset="${esc(it.asset)}"` : '';
+      if (it.kind === 'audio') {
+        audioBoxes.push(
+          `<div class="jje-audio-row">` +
+          `<div class="jj-audio-box" data-audio-src="${esc(it.src)}" data-audio-label="${esc(it.label || '🎙 语音备忘录')}">` +
+          `<span class="jj-audio-lbl">${esc(it.label || '🎙 语音备忘录')}</span>` +
+          `<audio controls preload="none" src="${esc(finalSrc)}"${dataAsset}${hydratedAttr}></audio>` +
+          `</div>` +
+          `<button type="button" class="jje-media-del is-audio-del" data-del-idx="${itemIdx}" title="移除语音" aria-label="移除语音">✕</button>` +
+          `</div>`
+        );
+      } else {
+        const curImgIdx = imgIdx++;
+        imgCells.push(
+          `<div class="jje-media-cell" data-item-idx="${itemIdx}" data-img-idx="${curImgIdx}" title="点击查看大图">` +
+          `<img src="${esc(finalSrc)}" alt="${esc(it.alt || '')}" draggable="false" loading="lazy"${dataAsset}${hydratedAttr}/>` +
+          `<button type="button" class="jje-media-del" data-del-idx="${itemIdx}" title="移除图片" aria-label="移除图片">✕</button>` +
+          `</div>`
+        );
+      }
+    });
+
+    for (let u = 0; u < this._uploadingCount; u++) {
+      imgCells.push(`<div class="jje-media-cell is-uploading" aria-busy="true"><span class="jje-media-spin">上传中…</span></div>`);
+    }
+
+    const totalImgCells = imgCells.length;
+    const gridHtml = totalImgCells
+      ? `<div class="jje-media-grid" data-count="${totalImgCells}">${imgCells.join('')}</div>`
+      : '';
+    const audioHtml = audioBoxes.length
+      ? `<div class="jje-audio-list">${audioBoxes.join('')}</div>`
+      : '';
+
+    this.mediaTrayEl.innerHTML = gridHtml + audioHtml;
+    this.mediaTrayEl.hidden = false;
+    if (isCloudStandalone) {
+      requestAnimationFrame(() => window.JingJiCloud?.hydrateVisibleImages?.());
+    }
+  }
+
   async _handleImageFile(rawFile) {
     if (!this.onUploadImage) return;
+    this._uploadingCount++;
+    this._renderMediaTray();
     try {
       const file = await this._compressIfHugePhoto(rawFile);
       const res = await this.onUploadImage(file);
       if (res && res.url) this.insertImage(res.url, '');
     } catch (err) {
       window.JingJiToast?.show?.('图片上传失败：' + (err.message || err), 3200);
+    } finally {
+      this._uploadingCount = Math.max(0, this._uploadingCount - 1);
+      this._renderMediaTray();
     }
   }
 
   insertImage(url, alt = '') {
+    const cleanUrl = window.JingJiMarkdown.safeUrl(url);
+    if (!cleanUrl) return;
     if (this.mode === 'source') {
       const ta = this.srcEl;
-      const pos = ta.selectionStart ?? ta.value.length;
-      const ins = `\n![${alt}](${url})\n`;
-      ta.value = ta.value.slice(0, pos) + ins + ta.value.slice(ta.selectionEnd ?? pos);
+      const base = ta.value.replace(/\s+$/, '');
+      ta.value = (base ? base + '\n\n' : '') + `![${alt}](${cleanUrl})`;
       this._markdownCache = ta.value;
       this.onChange(this._markdownCache);
       return;
     }
-    this.richEl.focus();
-    const assetMatch = url.match(/\/api\/media\/([^/?#]+)$/);
+    const assetMatch = cleanUrl.match(/\/api\/media\/([^/?#]+)$/);
     const assetName = assetMatch ? assetMatch[1] : '';
-    const canOcr = assetName && window.JingJiApp?.canOcr?.();
-
-    const fig = document.createElement('figure');
-    fig.className = 'jj-figure';
-    fig.contentEditable = 'false';
-    fig.dataset.src = url;
-    fig.dataset.alt = alt;
-    fig.innerHTML =
-      `<img src="${window.JingJiMarkdown.escHtml(url)}" alt="${window.JingJiMarkdown.escHtml(alt)}"${assetName ? ` data-asset="${window.JingJiMarkdown.escHtml(assetName)}"` : ''}/>` +
-      `<div class="jj-fig-bar">` +
-      (canOcr ? `<button type="button" class="jj-fig-ocr" data-asset="${window.JingJiMarkdown.escHtml(assetName)}" title="调用 Windows 离线 OCR 提取图中文字">🔍 识字</button>` : '') +
-      `<button type="button" class="jj-fig-del" title="移除图片">✕</button>` +
-      `</div>`;
-
-    const afterP = document.createElement('p');
-    afterP.innerHTML = '<br>';
-    const curBlock = this._currentBlock();
-    if (curBlock) { curBlock.after(fig); fig.after(afterP); }
-    else { this.richEl.append(fig, afterP); }
-    this._placeCaretStart(afterP);
+    this._mediaItems.push({ kind: 'image', src: cleanUrl, alt: alt || '', asset: assetName });
+    this._renderMediaTray();
     this._emitChange();
   }
 
@@ -1988,6 +2211,16 @@ window.JingJiEditor = class JingJiEditor {
     this.onChange(this._markdownCache);
   }
 
+  _composeFullMarkdown() {
+    const bodyMd = window.JingJiMarkdown.htmlToMd(this.richEl);
+    const mediaMd = (this._mediaItems || []).map(it =>
+      it.kind === 'audio'
+        ? `[${it.label || '🎙 语音备忘录'}](${it.src})`
+        : `![${it.alt || ''}](${it.src})`
+    ).join('\n\n');
+    return [bodyMd, mediaMd].filter(Boolean).join('\n\n').trim();
+  }
+
   toggleSourceMode() {
     const btn = this.toolbar.querySelector('[data-cmd="source"]');
     if (this.mode === 'wysiwyg') {
@@ -1996,6 +2229,7 @@ window.JingJiEditor = class JingJiEditor {
       this.srcEl.value = md;
       this.richEl.hidden = true;
       this.srcEl.hidden = false;
+      if (this.mediaTrayEl) this.mediaTrayEl.hidden = true;
       this.suggestEl.hidden = true;
       btn?.classList.add('is-active');
       this.srcEl.focus();
@@ -2020,24 +2254,30 @@ window.JingJiEditor = class JingJiEditor {
   _emitChange() {
     this._refreshEmptyState();
     if (this._suppressChange) return;
-    this._markdownCache = window.JingJiMarkdown.htmlToMd(this.richEl);
+    this._markdownCache = this._composeFullMarkdown();
     this.onChange(this._markdownCache);
   }
 
   getMarkdown() {
     if (this.mode === 'source') return this.srcEl.value.trim();
-    return window.JingJiMarkdown.htmlToMd(this.richEl);
+    return this._composeFullMarkdown();
   }
 
   setMarkdown(md, { silent = false } = {}) {
     this._suppressChange = true;
-    this._markdownCache = String(md || '');
-    this.srcEl.value = this._markdownCache;
-    this.richEl.innerHTML = window.JingJiMarkdown.mdToHtml(this._markdownCache, { forEditor: true });
+    const rawMd = String(md || '');
+    const { bodyMd, mediaItems } = window.JingJiMarkdown.splitBodyAndMediaForEditor(rawMd);
+    this._mediaItems = mediaItems;
+    this._markdownCache = rawMd;
+    this.srcEl.value = rawMd;
+    this.richEl.innerHTML = bodyMd
+      ? window.JingJiMarkdown.mdToHtml(bodyMd, { forEditor: true })
+      : '<p><br></p>';
     this._ensureTagChipsHaveTrailingSpace();
+    this._renderMediaTray();
     this._refreshEmptyState();
     this._suppressChange = false;
-    if (!silent) this.onChange(this._markdownCache);
+    if (!silent) this.onChange(this.getMarkdown());
   }
 
   setPlaceholder(text) {
